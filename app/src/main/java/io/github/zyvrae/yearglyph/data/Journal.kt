@@ -7,20 +7,35 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
-/** The only way to change a day. Every change is a read, edit and write under one lock. */
-class Journal(private val dao: JournalDao, val photos: PhotoStore, private val now: () -> Long) {
+/**
+ * The only way to change a day. Every change is a read, edit and write under one lock.
+ *
+ * In the app [context] must not be the main thread: leaving the app blocks that thread for a last save,
+ * which would wait for ever if the lock were held by work that has to come back to it.
+ */
+class Journal(
+    private val dao: JournalDao,
+    val photos: PhotoStore,
+    private val context: CoroutineContext = EmptyCoroutineContext,
+    private val now: () -> Long,
+) {
     private val lock = Mutex()
+
+    private suspend fun <T> locked(work: suspend () -> T): T = withContext(context) { lock.withLock { work() } }
 
     val days: Flow<List<Day>> = combine(dao.watchEntries(), dao.watchPhotos(), ::join).distinctUntilChanged()
 
     fun watch(date: LocalDate): Flow<Day> =
         days.map { all -> all.find { it.date == date } ?: Day(date) }.distinctUntilChanged()
 
-    suspend fun day(date: LocalDate): Day = lock.withLock { read(date) }
+    suspend fun day(date: LocalDate): Day = locked { read(date) }
 
-    suspend fun all(): List<Day> = lock.withLock { join(dao.allEntries(), dao.allPhotos()) }
+    suspend fun all(): List<Day> = locked { join(dao.allEntries(), dao.allPhotos()) }
 
     suspend fun saveText(date: LocalDate, text: String): Day = edit(date) { it.copy(text = text) }
 
@@ -62,21 +77,26 @@ class Journal(private val dao: JournalDao, val photos: PhotoStore, private val n
     }
 
     suspend fun removePhoto(date: LocalDate, id: String) {
-        edit(date) { it.copy(photos = it.photos - id) }
-        photos.delete(id)
+        var removed = false
+        edit(date) { day ->
+            removed = id in day.photos
+            day.copy(photos = day.photos - id)
+        }
+        // A photo that belongs to another day keeps its file.
+        if (removed) photos.delete(id)
     }
 
     /** Writes imported days exactly as given, all or none, then clears the pictures they replaced. */
-    suspend fun replaceDays(days: List<Day>) = lock.withLock {
+    suspend fun replaceDays(days: List<Day>) = locked {
         val old = days.flatMap { read(it.date).photos }
         dao.storeAll(days)
         old.forEach(photos::delete)
     }
 
-    private suspend fun edit(date: LocalDate, change: (Day) -> Day): Day = lock.withLock {
+    private suspend fun edit(date: LocalDate, change: (Day) -> Day): Day = locked {
         val before = read(date)
         val after = change(before)
-        if (after == before) return@withLock before
+        if (after == before) return@locked before
         val time = now()
         val stamped = after.copy(createdAt = if (before.isEmpty) time else before.createdAt, editedAt = time)
         dao.store(stamped)

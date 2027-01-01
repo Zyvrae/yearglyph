@@ -32,6 +32,9 @@ import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalDateTime
 
+/** A photo open on top of the day it belongs to. */
+data class OpenPhoto(val date: LocalDate, val id: String)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(
     app: Application,
@@ -43,7 +46,19 @@ class MainViewModel(
     /** Replaced in tests. */
     internal var now: () -> LocalDateTime = LocalDateTime::now
 
-    var today: LocalDate by mutableStateOf(now().toLocalDate())
+    // What lies open on top of a day, with the date it was opened for. Kept in saved state, because a phone
+    // short of memory may close the app while the photo picker is in front. Until all of it is closed, neither
+    // midnight nor 3:00 changes the day.
+    var moodFor: LocalDate? by mutableStateOf(date("mood"))
+        private set
+    var viewing: OpenPhoto? by mutableStateOf(date("viewDate")?.let { day -> saved.get<String>("viewPhoto")?.let { OpenPhoto(day, it) } })
+        private set
+    private var pickingFor: LocalDate?
+        get() = date("pickDate")
+        set(value) { saved["pickDate"] = value?.toString() }
+    private val covered get() = moodFor != null || viewing != null || pickingFor != null
+
+    var today: LocalDate by mutableStateOf((if (covered) date("today") else null) ?: now().toLocalDate())
         private set
     var yesterday: LocalDate? by mutableStateOf(lateNightYesterday(now()))
         private set
@@ -53,7 +68,7 @@ class MainViewModel(
     /** True while the Year tab shows one day in place of the board. */
     var dayFromYear by mutableStateOf(saved["fromYear"] ?: false)
         private set
-    var editor by mutableStateOf(newEditor(saved.get<String>("date")?.let(LocalDate::parse) ?: today))
+    var editor by mutableStateOf(newEditor(date("date") ?: today))
         private set
     var copying by mutableIntStateOf(0)
         private set
@@ -71,6 +86,7 @@ class MainViewModel(
         journal.days.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
+        saved["today"] = today.toString()
         viewModelScope.launch { editor.load() }
         viewModelScope.launch {
             while (true) {
@@ -80,20 +96,24 @@ class MainViewModel(
         }
     }
 
+    private fun date(key: String): LocalDate? = saved.get<String>(key)?.let(LocalDate::parse)
+
     private fun newEditor(date: LocalDate) = DayEditor(date, journal, scope)
 
     fun checkDate() {
+        // Never pull the page away from somebody who is writing, or from under something that is open on it.
+        if (writing || covered) return
         val moment = now()
         yesterday = lateNightYesterday(moment)
         val date = moment.toLocalDate()
-        // Never pull the page away from somebody who is writing across midnight.
-        if (date != today && !(writing && editor.date == today)) {
+        if (date != today) {
             val wasToday = editor.date == today
             today = date
+            saved["today"] = date.toString()
             if (wasToday) return open(date)
         }
         // A night spent on yesterday's page ends at 3:00: in the morning the app opens on today.
-        if (tab == Tab.Today && !writing && editor.date != today && yesterday == null) open(today)
+        if (tab == Tab.Today && editor.date != today && yesterday == null) open(today)
     }
 
     fun select(to: Tab) {
@@ -136,24 +156,45 @@ class MainViewModel(
 
     fun leaving() = editor.flushBlocking()
 
-    // The date travels through the photo picker in saved state: a phone short of memory may close the app meanwhile.
-    private var pickingFor: String?
-        get() = saved["pickDate"]
-        set(value) { saved["pickDate"] = value }
+    fun openMood() {
+        moodFor = editor.date
+        saved["mood"] = moodFor.toString()
+    }
+
+    fun closeMood() {
+        moodFor = null
+        saved["mood"] = null
+        checkDate()
+    }
+
+    fun view(id: String) {
+        viewing = OpenPhoto(editor.date, id)
+        saved["viewDate"] = editor.date.toString()
+        saved["viewPhoto"] = id
+    }
+
+    fun closePhoto() {
+        viewing = null
+        saved["viewDate"] = null
+        saved["viewPhoto"] = null
+        checkDate()
+    }
+
     private var replacing: String?
         get() = saved["pickReplace"]
         set(value) { saved["pickReplace"] = value }
 
-    fun aboutToPick(replace: String?) {
-        pickingFor = editor.date.toString()
+    fun aboutToPick(date: LocalDate, replace: String?) {
+        pickingFor = date
         replacing = replace
     }
 
     fun picked(uris: List<Uri>) {
-        val date = pickingFor?.let(LocalDate::parse) ?: return
+        val date = pickingFor ?: return
         val old = replacing
         pickingFor = null
         replacing = null
+        checkDate()
         if (uris.isEmpty()) return
         message = null
         scope.launch {
@@ -167,13 +208,11 @@ class MainViewModel(
         }
     }
 
-    fun removePhoto(id: String) {
-        val date = editor.date
+    fun removePhoto(date: LocalDate, id: String) {
         scope.launch { journal.removePhoto(date, id) }
     }
 
-    fun setMood(mood: Pair<Double, Double>?) {
-        val date = editor.date
+    fun setMood(date: LocalDate, mood: Pair<Double, Double>?) {
         scope.launch { journal.saveMood(date, mood) }
     }
 

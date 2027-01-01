@@ -1,5 +1,7 @@
 package io.github.zyvrae.yearglyph
 
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
@@ -13,6 +15,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -77,5 +80,94 @@ class MidnightTest {
         vm.openFromYear(first.minusDays(1))
         assertTrue(vm.dayFromYear)
         assertEquals(Tab.Year, vm.tab)
+    }
+
+    private fun day(date: LocalDate) = runBlocking { vm.journal.day(date) }
+
+    private fun photo(shade: Int): Uri {
+        val app = ApplicationProvider.getApplicationContext<App>()
+        val file = File.createTempFile("photo", ".jpg", app.cacheDir)
+        val bitmap = Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888).apply { eraseColor(shade) }
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        return Uri.fromFile(file)
+    }
+
+    private fun waitFor(what: String, done: () -> Boolean) {
+        repeat(300) {
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (done()) return
+            Thread.sleep(10)
+        }
+        error("Never happened: $what")
+    }
+
+    @Test fun moodOpenedBeforeMidnightLandsOnItsOwnDay() {
+        settle()
+        at(first, 23, 59)
+        vm.openMood()
+        at(second, 0, 1)
+        assertEquals(first, vm.editor.date)
+        vm.setMood(first, 0.9 to 0.4)
+        vm.closeMood()
+        waitFor("the mood") { day(first).moodX != null || day(second).moodX != null }
+        assertEquals(0.9, day(first).moodX)
+        assertTrue(day(second).isEmpty)
+        assertEquals(second, vm.editor.date) // The day changes once the pad is closed.
+    }
+
+    @Test fun photoRemovedAfterMidnightLeavesItsOwnDay() {
+        settle()
+        at(first, 23, 59)
+        runBlocking { vm.journal.addPhotos(first, listOf(photo(1), photo(2))) }
+        val (gone, kept) = day(first).photos
+        vm.view(gone)
+        at(second, 0, 1)
+        assertEquals(first, vm.editor.date)
+        vm.removePhoto(first, gone)
+        vm.closePhoto()
+        waitFor("the removal") { !vm.journal.photos.photo(gone).exists() }
+        assertEquals(listOf(kept), day(first).photos)
+        assertEquals(second, vm.editor.date)
+    }
+
+    @Test fun photoReplacedAfterMidnightStaysOnItsOwnDay() {
+        settle()
+        at(first, 23, 59)
+        runBlocking { vm.journal.addPhotos(first, listOf(photo(1), photo(2))) }
+        val (old, other) = day(first).photos
+        vm.view(old)
+        at(second, 0, 1)
+        vm.aboutToPick(first, old)
+        vm.closePhoto()
+        at(second, 0, 2)
+        assertEquals(first, vm.editor.date) // The picker is still open.
+        vm.picked(listOf(photo(3)))
+        waitFor("the replacement") { !vm.journal.photos.photo(old).exists() }
+        val now = day(first).photos
+        assertEquals(2, now.size)
+        assertEquals(other, now[1])
+        assertTrue(vm.journal.photos.photo(now[0]).exists())
+        assertTrue(day(second).isEmpty)
+        assertEquals(second, vm.editor.date)
+    }
+
+    @Test fun threeInTheMorningWaitsForTheMoodPadToo() {
+        settle()
+        at(second, 1, 0)
+        vm.openYesterday()
+        settle()
+        vm.openMood()
+        at(second, 3, 1)
+        assertEquals(first, vm.editor.date)
+        vm.closeMood()
+        assertEquals(second, vm.editor.date)
+    }
+
+    @Test fun aPhotoOfAnotherDayIsNotDeleted() {
+        runBlocking { vm.journal.addPhotos(first, listOf(photo(1))) }
+        val id = day(first).photos.single()
+        runBlocking { vm.journal.removePhoto(second, id) }
+        assertEquals(listOf(id), day(first).photos)
+        assertTrue(vm.journal.photos.photo(id).exists())
     }
 }

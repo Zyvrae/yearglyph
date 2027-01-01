@@ -1,5 +1,6 @@
 package io.github.zyvrae.yearglyph
 
+import android.content.ActivityNotFoundException
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -8,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
@@ -35,8 +37,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +62,7 @@ import io.github.zyvrae.yearglyph.ui.Tab
 import io.github.zyvrae.yearglyph.ui.YearScreen
 import io.github.zyvrae.yearglyph.ui.YearglyphTheme
 import io.github.zyvrae.yearglyph.ui.big
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
     private val vm by viewModels<MainViewModel>()
@@ -101,15 +104,14 @@ private fun Root(vm: MainViewModel) {
     }
     val page = if (vm.tab == Tab.Year && vm.dayFromYear) Tab.Today else vm.tab
     val still = LocalStill.current
-    var moodOpen by rememberSaveable { mutableStateOf(false) }
-    val padOpen = moodOpen && page == Tab.Today
+    val padOpen = vm.moodFor != null
     Box(Modifier.fillMaxSize().background(Black)) {
         // While the mood pad covers the page, TalkBack must not wander behind it.
         val behind = if (padOpen) Modifier.clearAndSetSemantics { } else Modifier
         Box(behind.fillMaxSize().safeDrawingPadding().imePadding()) {
             Crossfade(page, animationSpec = tween(if (still) 0 else 140), label = "page") {
                 when (it) {
-                    Tab.Today -> DayPage(vm, keyboard) { moodOpen = true }
+                    Tab.Today -> DayPage(vm, keyboard)
                     Tab.Year -> YearPage(vm)
                     Tab.Settings -> SettingsPage(vm)
                 }
@@ -123,16 +125,22 @@ private fun Root(vm: MainViewModel) {
             padOpen,
             enter = fadeIn(tween(if (still) 0 else 140)), exit = fadeOut(tween(if (still) 0 else 140)),
         ) {
-            val day by vm.day.collectAsStateWithLifecycle()
-            val date = vm.editor.date
-            BackHandler { moodOpen = false }
-            if (day.date == date) MoodPad(
-                if (date == vm.today) "HOW WAS\nTODAY?" else "HOW WAS\n${date.big()}?",
-                day.moodX?.let { x -> day.moodY?.let { y -> x to y } },
-                onSet = { moodOpen = false; vm.setMood(it) },
-                onSkip = { moodOpen = false },
-                onRemove = { moodOpen = false; vm.setMood(null) },
-            )
+            // The date the pad was opened for. It stays the same while the pad fades out.
+            var opened by remember { mutableStateOf(vm.moodFor) }
+            vm.moodFor?.let { opened = it }
+            val date = opened ?: return@AnimatedVisibility
+            val loaded by produceState<Day?>(null, date) { value = vm.journal.day(date) }
+            val day = loaded?.takeIf { it.date == date }
+            BackHandler(padOpen, vm::closeMood)
+            day?.let { day ->
+                MoodPad(
+                    if (date == vm.today) "HOW WAS\nTODAY?" else "HOW WAS\n${date.big()}?",
+                    day.moodX?.let { x -> day.moodY?.let { y -> x to y } },
+                    onSet = { vm.setMood(date, it); vm.closeMood() },
+                    onSkip = vm::closeMood,
+                    onRemove = { vm.setMood(date, null); vm.closeMood() },
+                )
+            }
         }
     }
 }
@@ -161,17 +169,23 @@ private fun SettingsPage(vm: MainViewModel) {
 }
 
 @Composable
-private fun DayPage(vm: MainViewModel, keyboard: Boolean, onMood: () -> Unit) {
+private fun DayPage(vm: MainViewModel, keyboard: Boolean) {
     val stored by vm.day.collectAsStateWithLifecycle()
     val editor = vm.editor
     val day = if (stored.date == editor.date) stored else Day(editor.date)
     val focus = LocalFocusManager.current
-    var viewing by remember { mutableStateOf<String?>(null) }
 
     val one = rememberLauncherForActivityResult(PickVisualMedia()) { vm.picked(listOfNotNull(it)) }
     val two = rememberLauncherForActivityResult(PickMultipleVisualMedia(2)) { vm.picked(it) }
     val three = rememberLauncherForActivityResult(PickMultipleVisualMedia(3)) { vm.picked(it) }
-    val images = PickVisualMediaRequest(PickVisualMedia.ImageOnly)
+    fun pick(date: LocalDate, replace: String?, launcher: ActivityResultLauncher<PickVisualMediaRequest>) {
+        vm.aboutToPick(date, replace)
+        try {
+            launcher.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+        } catch (_: ActivityNotFoundException) {
+            vm.picked(emptyList()) // No picker on this phone: nothing will ever come back.
+        }
+    }
 
     val elsewhere = editor.date != vm.today
     BackHandler(elsewhere) { vm.back() }
@@ -185,23 +199,22 @@ private fun DayPage(vm: MainViewModel, keyboard: Boolean, onMood: () -> Unit) {
         ),
         DayActions(
             onText = editor::onChange,
-            onMood = { focus.clearFocus(); onMood() },
+            onMood = { focus.clearFocus(); vm.openMood() },
             onAddPhoto = {
-                vm.aboutToPick(null)
-                when (MAX_PHOTOS - day.photos.size) { 1 -> one; 2 -> two; else -> three }.launch(images)
+                pick(editor.date, null, when (MAX_PHOTOS - day.photos.size) { 1 -> one; 2 -> two; else -> three })
             },
-            onPhoto = { focus.clearFocus(); viewing = it },
+            onPhoto = { focus.clearFocus(); vm.view(it) },
             onYesterday = vm::openYesterday,
             onBack = vm::back,
         ),
         writing = keyboard,
     ) }
-    viewing?.let { id ->
+    vm.viewing?.let { (date, id) ->
         PhotoViewer(
             id,
-            onReplace = { viewing = null; vm.aboutToPick(id); one.launch(images) },
-            onRemove = { viewing = null; vm.removePhoto(id) },
-            onClose = { viewing = null },
+            onReplace = { pick(date, id, one); vm.closePhoto() },
+            onRemove = { vm.removePhoto(date, id); vm.closePhoto() },
+            onClose = vm::closePhoto,
         )
     }
 }

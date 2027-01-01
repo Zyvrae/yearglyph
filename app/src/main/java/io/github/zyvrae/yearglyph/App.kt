@@ -14,7 +14,7 @@ class App : Application() {
     /** Outlives every screen, so a save or a photo copy is never cut off by leaving. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val journal by lazy {
-        Journal(JournalDb.open(this).dao(), PhotoStore(contentResolver, filesDir), System::currentTimeMillis)
+        Journal(JournalDb.open(this).dao(), PhotoStore(contentResolver, filesDir), Dispatchers.IO, System::currentTimeMillis)
     }
 
     /** Pictures held for speed are the first thing to give up. */
