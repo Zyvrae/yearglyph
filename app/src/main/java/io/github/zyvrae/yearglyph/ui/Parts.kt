@@ -9,6 +9,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
@@ -107,6 +112,7 @@ object Thumbs {
     private val kept = object : LruCache<String, Bitmap>(12 shl 20) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
+    fun clear() = kept.evictAll()
     fun peek(id: String): Bitmap? = kept[id]
     fun load(store: PhotoStore, id: String): Bitmap? =
         kept[id] ?: store.load(id, PhotoStore.THUMB_SIDE)?.also { kept.put(id, it) }
@@ -123,4 +129,27 @@ fun picture(id: String, side: Int): Picture {
         }?.let { Picture.Ready(it) } ?: Picture.Missing
     }
     return state
+}
+
+@Composable
+fun Modifier.safeDrawingTop() = windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+
+@Composable
+fun Modifier.safeDrawingBottom() = windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+
+/** Two choices side by side, such as Glyphs and Photos. */
+@Composable
+fun Choice(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.selectableGroup()) {
+        options.forEachIndexed { i, label ->
+            val on = i == selected
+            Box(
+                Modifier.clip(CircleShape).selectable(on, role = Role.Tab) { onSelect(i) }
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).padding(vertical = 6.dp)
+                    .clip(CircleShape).background(if (on) Panel else Color.Transparent)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) { BasicText(label, style = Type.label.copy(color = if (on) Ink else Quiet), maxLines = 1) }
+        }
+    }
 }
