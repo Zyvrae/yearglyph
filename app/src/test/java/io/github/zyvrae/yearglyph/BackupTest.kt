@@ -53,7 +53,24 @@ class BackupTest {
         }
     }
 
-    private fun export(phone: Phone) = ByteArrayOutputStream().also { runBlocking { phone.backup.export(it, clock) } }.toByteArray()
+    private fun export(phone: Phone): ByteArray {
+        val out = ByteArrayOutputStream()
+        val exported = runBlocking { phone.backup.export(out, clock) }
+        phone.backup.check(ByteArrayInputStream(out.toByteArray()), exported)
+        return out.toByteArray()
+    }
+
+    @Test fun theExportNoticesItsOwnDamage() = runBlocking {
+        val phone = Phone("noticed")
+        phone.journal.addPhotos(start, listOf(image(1)))
+        val out = ByteArrayOutputStream()
+        val exported = phone.backup.export(out, clock)
+        val bytes = out.toByteArray()
+        val middle = bytes.size / 2
+        bytes[middle] = (bytes[middle] + 1).toByte()
+        assertThrows(IOException::class.java) { phone.backup.check(ByteArrayInputStream(bytes), exported) }
+        Unit
+    }
 
     @Test fun everyEntryAndPhotoComesBack() = runBlocking {
         val old = Phone("old")

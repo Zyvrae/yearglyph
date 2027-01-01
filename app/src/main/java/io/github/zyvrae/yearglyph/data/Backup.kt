@@ -7,7 +7,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
-import java.util.zip.Deflater
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -57,14 +58,35 @@ class Backup(private val journal: Journal, private val staging: File) {
             zip.putNextEntry(ZipEntry(JSON))
             zip.write(json.toString(2).toByteArray())
             zip.closeEntry()
-            zip.setLevel(Deflater.NO_COMPRESSION) // JPEGs do not get smaller.
             for ((name, file) in files) {
-                zip.putNextEntry(ZipEntry(name))
+                // Stored as they are. Never use setLevel here: Android 11 writes a broken zip when the level changes midway.
+                val crc = CRC32()
+                file.inputStream().use { input -> CheckedInputStream(input, crc).copyTo(NOWHERE) }
+                zip.putNextEntry(
+                    ZipEntry(name).apply {
+                        method = ZipEntry.STORED
+                        size = file.length()
+                        compressedSize = size
+                        this.crc = crc.value
+                    },
+                )
                 file.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
         }
         return Exported(days.size, photoCount, missing)
+    }
+
+    /** Reads a finished export from start to end. Every part carries a checksum, so damage throws [IOException]. */
+    fun check(input: InputStream, exported: Exported) {
+        var parts = 0
+        ZipInputStream(input.buffered()).use { zip ->
+            while (zip.nextEntry != null) {
+                zip.copyTo(NOWHERE)
+                parts++
+            }
+        }
+        if (parts != exported.photos + 1) throw IOException("The export is incomplete")
     }
 
     /** Throws [IOException] with a sentence for the person if this is not a whole yearglyph backup. */
@@ -142,6 +164,10 @@ class Backup(private val journal: Journal, private val staging: File) {
         if (isNull(key)) null else getDouble(key).also { require(it in 0.0..1.0) }
 
     private companion object {
+        val NOWHERE = object : OutputStream() {
+            override fun write(b: Int) = Unit
+            override fun write(b: ByteArray, off: Int, len: Int) = Unit
+        }
         const val FORMAT = "yearglyph"
         const val VERSION = 1
         const val JSON = "yearglyph.json"

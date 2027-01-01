@@ -6,6 +6,7 @@ A private notebook for one year: text, an optional mood and up to 3 photos a day
 - Kotlin, one module, Gradle KTS, Compose, Room 3. minSdk 26. Package `io.github.zyvrae.yearglyph`. Look versions up, never from memory.
 - No internet permission, no analytics, no libraries beyond AndroidX without a strong reason.
 - Never lose text. Never use a destructive Room migration: every schema change needs a migration and a test. Schemas are in `app/schemas`.
+- Exports store photos uncompressed and read themselves back. Never call `setLevel` on a zip: Android 11 corrupts it, and the JVM tests cannot see that.
 - Every change to a day goes through `Journal`. Text on screen belongs to `DayEditor`.
 - Must be smooth on an OPPO A53. No live blur. Glows are radial gradients.
 - Look: black `#000000`, text `#F4F4F2`, quiet `#9A9CA3`, panels `#17181B`. Colour means mood and nothing else.

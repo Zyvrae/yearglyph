@@ -191,13 +191,15 @@ class MainViewModel(
             val resolver = getApplication<Application>().contentResolver
             val done = try {
                 val out = resolver.openOutputStream(to, "wt") ?: throw IOException("No output")
-                backup.export(out, System.currentTimeMillis())
+                val written = backup.export(out, System.currentTimeMillis())
+                backup.check(resolver.openInputStream(to) ?: throw IOException("No way to read it back"), written)
+                written
             } catch (e: Exception) {
                 // Half a backup must not be mistaken for a whole one.
                 try { DocumentsContract.deleteDocument(resolver, to) } catch (_: Exception) { }
-                throw IOException("The export did not finish. Check the free space and try again.", e)
+                throw IOException("The export did not finish, so it was thrown away. Check the free space or choose another place, then try again.", e)
             }
-            "Exported ${count(done.days, "day")} and ${count(done.photos, "photo")}." + missing(done.missingPhotos)
+            "Exported and checked: ${count(done.days, "day")} and ${count(done.photos, "photo")}." + missing(done.missingPhotos)
         }
     }
 
