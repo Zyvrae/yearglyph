@@ -26,11 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -40,16 +36,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zyvrae.yearglyph.data.Day
 import io.github.zyvrae.yearglyph.data.MAX_PHOTOS
+import io.github.zyvrae.yearglyph.ui.AppFrame
 import io.github.zyvrae.yearglyph.ui.Black
-import io.github.zyvrae.yearglyph.ui.BottomBar
 import io.github.zyvrae.yearglyph.ui.DayActions
 import io.github.zyvrae.yearglyph.ui.DayScreen
 import io.github.zyvrae.yearglyph.ui.DayUi
@@ -108,19 +103,19 @@ private fun Root(vm: MainViewModel) {
     Box(Modifier.fillMaxSize().background(Black)) {
         // While the mood pad covers the page, TalkBack must not wander behind it.
         val behind = if (padOpen) Modifier.clearAndSetSemantics { } else Modifier
-        Box(behind.fillMaxSize().safeDrawingPadding().imePadding()) {
+        AppFrame(
+            vm.tab, vm::select, behind,
+            bar = !keyboard && !padOpen,
+            fade = page != Tab.Year, // The whole board already ends above the bar.
+        ) { room ->
             Crossfade(page, animationSpec = tween(if (still) 0 else 140), label = "page") {
                 when (it) {
-                    Tab.Today -> DayPage(vm, keyboard)
+                    Tab.Today -> DayPage(vm, keyboard, room)
                     Tab.Year -> YearPage(vm)
                     Tab.Settings -> SettingsPage(vm)
                 }
             }
         }
-        if (!keyboard && !padOpen) BottomBar(
-            vm.tab, vm::select,
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
-        )
         AnimatedVisibility(
             padOpen,
             enter = fadeIn(tween(if (still) 0 else 140)), exit = fadeOut(tween(if (still) 0 else 140)),
@@ -169,7 +164,7 @@ private fun SettingsPage(vm: MainViewModel) {
 }
 
 @Composable
-private fun DayPage(vm: MainViewModel, keyboard: Boolean) {
+private fun DayPage(vm: MainViewModel, keyboard: Boolean, room: Dp) {
     val stored by vm.day.collectAsStateWithLifecycle()
     val editor = vm.editor
     val day = if (stored.date == editor.date) stored else Day(editor.date)
@@ -179,7 +174,7 @@ private fun DayPage(vm: MainViewModel, keyboard: Boolean) {
     val two = rememberLauncherForActivityResult(PickMultipleVisualMedia(2)) { vm.picked(it) }
     val three = rememberLauncherForActivityResult(PickMultipleVisualMedia(3)) { vm.picked(it) }
     fun pick(date: LocalDate, replace: String?, launcher: ActivityResultLauncher<PickVisualMediaRequest>) {
-        vm.aboutToPick(date, replace)
+        if (!vm.aboutToPick(date, replace)) return
         try {
             launcher.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
         } catch (_: ActivityNotFoundException) {
@@ -193,6 +188,7 @@ private fun DayPage(vm: MainViewModel, keyboard: Boolean) {
     key(editor.date) { DayScreen(
         DayUi(
             day, vm.today, editor.field, editor.ready, editor.failed, vm.copying,
+            canAdd = !vm.busy,
             yesterday = vm.yesterday.takeIf { !elsewhere },
             back = if (!elsewhere) null else if (vm.dayFromYear) "Year" else "Today",
             message = vm.message,
@@ -208,10 +204,12 @@ private fun DayPage(vm: MainViewModel, keyboard: Boolean) {
             onBack = vm::back,
         ),
         writing = keyboard,
+        room = room,
     ) }
     vm.viewing?.let { (date, id) ->
         PhotoViewer(
             id,
+            canReplace = !vm.busy,
             onReplace = { pick(date, id, one); vm.closePhoto() },
             onRemove = { vm.removePhoto(date, id); vm.closePhoto() },
             onClose = vm::closePhoto,

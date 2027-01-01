@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.zyvrae.yearglyph.ui.Tab
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -169,5 +170,17 @@ class MidnightTest {
         runBlocking { vm.journal.removePhoto(second, id) }
         assertEquals(listOf(id), day(first).photos)
         assertTrue(vm.journal.photos.photo(id).exists())
+    }
+
+    @Test fun aSecondPickWaitsUntilTheFirstIsCopied() {
+        settle()
+        at(first, 12, 0)
+        assertTrue(vm.aboutToPick(first, null))
+        vm.picked(listOf(photo(1), photo(2)))
+        assertFalse(vm.aboutToPick(first, null))
+        waitFor("both photos") { !vm.busy }
+        assertEquals(2, day(first).photos.size)
+        assertNull(vm.copying)
+        assertTrue(vm.aboutToPick(first, null))
     }
 }

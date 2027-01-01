@@ -25,14 +25,14 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 @Composable
-fun PhotoViewer(id: String, onReplace: () -> Unit, onRemove: () -> Unit, onClose: () -> Unit) {
+fun PhotoViewer(id: String, canReplace: Boolean, onReplace: () -> Unit, onRemove: () -> Unit, onClose: () -> Unit) {
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        PhotoViewerContent(id, onReplace, onRemove, onClose)
+        PhotoViewerContent(id, canReplace, onReplace, onRemove, onClose)
     }
 }
 
 @Composable
-fun PhotoViewerContent(id: String, onReplace: () -> Unit, onRemove: () -> Unit, onClose: () -> Unit) {
+fun PhotoViewerContent(id: String, canReplace: Boolean, onReplace: () -> Unit, onRemove: () -> Unit, onClose: () -> Unit) {
     var asking by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Black).safeDrawingPadding()) {
         PillButton("Close", onClose, filled = false)
@@ -52,7 +52,7 @@ fun PhotoViewerContent(id: String, onReplace: () -> Unit, onRemove: () -> Unit, 
                 PillButton("Remove", onRemove)
             } else {
                 PillButton("Remove", { asking = true }, filled = false)
-                PillButton("Replace", onReplace)
+                PillButton("Replace", onReplace, enabled = canReplace)
             }
         }
     }

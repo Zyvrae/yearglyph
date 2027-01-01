@@ -9,31 +9,36 @@ import android.graphics.Shader
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.zyvrae.yearglyph.data.Day
 import io.github.zyvrae.yearglyph.data.PhotoStore
+import io.github.zyvrae.yearglyph.ui.AppFrame
 import io.github.zyvrae.yearglyph.ui.BackupState
-import io.github.zyvrae.yearglyph.ui.Black
 import io.github.zyvrae.yearglyph.ui.Board
-import io.github.zyvrae.yearglyph.ui.BottomBar
+import io.github.zyvrae.yearglyph.ui.Copying
 import io.github.zyvrae.yearglyph.ui.DayActions
 import io.github.zyvrae.yearglyph.ui.DayScreen
 import io.github.zyvrae.yearglyph.ui.DayUi
@@ -47,6 +52,7 @@ import io.github.zyvrae.yearglyph.ui.Thumbs
 import io.github.zyvrae.yearglyph.ui.YearScreen
 import io.github.zyvrae.yearglyph.ui.YearglyphTheme
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,17 +88,25 @@ class ScreenshotTest {
         return runBlocking { store.import(Uri.fromFile(file))!! }.also { Thumbs.load(store, it) }
     }
 
-    private fun shoot(name: String, tab: Tab? = Tab.Today, inset: Boolean = true, ready: () -> Boolean = { true }, content: @Composable BoxScope.() -> Unit) {
+    // A status bar and the tall three-button navigation bar: the least room the app has to work with.
+    private val insets = WindowInsets(top = 28.dp, bottom = 48.dp)
+
+    /** Uses the app's own frame, so the bar is exactly where the app puts it. */
+    private fun shoot(
+        name: String, tab: Tab? = Tab.Today, inset: Boolean = true, ready: () -> Boolean = { true },
+        scrollToEnd: Boolean = false, content: @Composable (room: Dp) -> Unit,
+    ) {
         compose.setContent {
             YearglyphTheme {
                 CompositionLocalProvider(LocalPhotos provides store) {
-                    Box(Modifier.fillMaxSize().background(Black)) {
-                        Box(Modifier.fillMaxSize().padding(top = if (inset) 28.dp else 0.dp, bottom = if (tab != null) 16.dp else 0.dp), content = content)
-                        if (tab != null) BottomBar(tab, {}, Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp))
-                    }
+                    AppFrame(
+                        tab ?: Tab.Today, {}, bar = tab != null, fade = tab != Tab.Year || name.startsWith("past"),
+                        insets = if (inset) insets else WindowInsets(), content = content,
+                    )
                 }
             }
         }
+        if (scrollToEnd) repeat(2) { compose.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.1f) } }
         compose.waitUntil(20_000) { ready() }
         Thread.sleep(150) // The finished bitmap still has to reach the main thread.
         compose.waitForIdle()
@@ -107,9 +121,32 @@ class ScreenshotTest {
     private fun ui(day: Day, field: String = day.text) = DayUi(day, first, TextFieldValue(field, TextRange(field.length)))
     private val actions = DayActions(onMood = {})
 
-    @Test fun todayEmpty() = shoot("today-empty") { DayScreen(ui(Day(first)), actions, false) }
+    @Test fun todayEmpty() = shoot("today-empty") { DayScreen(ui(Day(first)), actions, false, room = it) }
 
-    @Test fun todayFull() = full().let { day -> shoot("today-full") { DayScreen(ui(day), actions, false) } }
+    @Test fun todayFull() = full().let { day -> shoot("today-full") { DayScreen(ui(day), actions, false, room = it) } }
+
+    private fun assertClearOfTheBar() {
+        val line = compose.onNodeWithText("Saved", substring = true).getBoundsInRoot()
+        val bar = compose.onNodeWithText("Settings").onParent().getBoundsInRoot()
+        assertTrue("saved line ends at ${line.bottom}, bar starts at ${bar.top}", line.bottom <= bar.top - 40.dp)
+    }
+
+    @Test fun todayShort() = full().copy(text = "Tea on the castle hill, and the first boats of the year.").let { day ->
+        shoot("today-short") { DayScreen(ui(day), actions, false, room = it) }
+        assertClearOfTheBar() // Without any scrolling.
+    }
+
+    @Test fun todayEnd() = full().let { day ->
+        shoot("today-full-end", scrollToEnd = true) { DayScreen(ui(day), actions, false, room = it) }
+        assertClearOfTheBar()
+    }
+
+    @Test fun addingTwo() = full().let { day ->
+        val one = day.copy(photos = day.photos.take(1))
+        shoot("today-adding") { DayScreen(DayUi(one, first, TextFieldValue("Two on their way."), copying = Copying(first, 2), canAdd = false), actions, false, room = it) }
+        compose.onAllNodesWithText("Adding").assertCountEquals(1)
+        Unit
+    }
 
     @Test fun keyboardOpen() = full().let { day ->
         shoot("keyboard-open", tab = null) {
@@ -121,7 +158,7 @@ class ScreenshotTest {
     }
 
     @Test @Config(qualifiers = "w360dp-h800dp-xhdpi", fontScale = 2f)
-    fun largeText() = full().let { day -> shoot("text-200") { DayScreen(ui(day), actions, false) } }
+    fun largeText() = full().let { day -> shoot("text-200") { DayScreen(ui(day), actions, false, room = it) } }
 
     @Test fun moodPad() = shoot("mood-pad", tab = null, inset = false) { MoodPad("HOW WAS\nTODAY?", null, {}, {}, {}, sliders = false) }
 
@@ -161,12 +198,12 @@ class ScreenshotTest {
     }
 
     @Test fun pastDay() = shoot("past-day", Tab.Year) {
-        DayScreen(DayUi(full().copy(date = LocalDate.of(2027, 3, 28), moodX = 0.1), LocalDate.of(2027, 4, 1), TextFieldValue("A hard one."), back = "Year"), actions, false)
-    }
+        DayScreen(DayUi(full().copy(date = LocalDate.of(2027, 3, 28), moodX = 0.1), LocalDate.of(2027, 4, 1), TextFieldValue("A hard one."), back = "Year"), actions, false, room = it)
+    }.also { assertClearOfTheBar() }
 
     @Test fun viewer() = photo(0xFF24324A, 0xFFD9A15B).let { id ->
         shoot("photo", tab = null, ready = { compose.onAllNodesWithContentDescription("Photo").fetchSemanticsNodes().isNotEmpty() }) {
-            PhotoViewerContent(id, {}, {}, {})
+            PhotoViewerContent(id, true, {}, {}, {})
         }
     }
 }

@@ -42,13 +42,14 @@ class Journal(
     suspend fun saveMood(date: LocalDate, mood: Pair<Double, Double>?): Day =
         edit(date) { it.copy(moodX = mood?.first, moodY = mood?.second) }
 
-    /** Copies the pictures in and returns how many could not be added. */
-    suspend fun addPhotos(date: LocalDate, sources: List<Uri>): Int {
+    /** Copies the pictures in and returns how many could not be added. [onFailed] is called for each of those. */
+    suspend fun addPhotos(date: LocalDate, sources: List<Uri>, onFailed: () -> Unit = {}): Int {
         var failed = 0
         for (source in sources) {
             val id = photos.import(source)
             if (id == null) {
                 failed++
+                onFailed()
                 continue
             }
             var added = false
@@ -59,6 +60,7 @@ class Journal(
             if (!added) {
                 photos.delete(id)
                 failed++
+                onFailed()
             }
         }
         return failed

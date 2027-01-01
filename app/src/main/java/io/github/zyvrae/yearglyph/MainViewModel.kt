@@ -5,7 +5,6 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -16,7 +15,9 @@ import io.github.zyvrae.yearglyph.data.Backup
 import io.github.zyvrae.yearglyph.data.Day
 import io.github.zyvrae.yearglyph.data.DayEditor
 import io.github.zyvrae.yearglyph.data.lateNightYesterday
+import io.github.zyvrae.yearglyph.data.MAX_PHOTOS
 import io.github.zyvrae.yearglyph.ui.BackupState
+import io.github.zyvrae.yearglyph.ui.Copying
 import io.github.zyvrae.yearglyph.ui.Tab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,7 +71,11 @@ class MainViewModel(
         private set
     var editor by mutableStateOf(newEditor(date("date") ?: today))
         private set
-    var copying by mutableIntStateOf(0)
+    var copying by mutableStateOf<Copying?>(null)
+        private set
+
+    /** One pick at a time: the next may start when every photo of the last has arrived. */
+    var busy by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
         private set
@@ -184,9 +189,12 @@ class MainViewModel(
         get() = saved["pickReplace"]
         set(value) { saved["pickReplace"] = value }
 
-    fun aboutToPick(date: LocalDate, replace: String?) {
+    /** False while photos are still being copied: then no picker may open. */
+    fun aboutToPick(date: LocalDate, replace: String?): Boolean {
+        if (busy || pickingFor != null) return false
         pickingFor = date
         replacing = replace
+        return true
     }
 
     fun picked(uris: List<Uri>) {
@@ -197,18 +205,26 @@ class MainViewModel(
         checkDate()
         if (uris.isEmpty()) return
         message = null
+        busy = true
         scope.launch {
-            val failed = if (old != null) {
-                if (journal.replacePhoto(date, old, uris.first())) 0 else 1
-            } else {
-                copying = uris.size
-                try { journal.addPhotos(date, uris) } finally { copying = 0 }
+            val failed = try {
+                if (old != null) {
+                    if (journal.replacePhoto(date, old, uris.first())) 0 else 1
+                } else {
+                    // A fixed number of places, so each photo that arrives takes one and the rest count down.
+                    copying = Copying(date, minOf(MAX_PHOTOS, journal.day(date).photos.size + uris.size))
+                    journal.addPhotos(date, uris) { copying = copying?.let { it.copy(places = it.places - 1) } }
+                }
+            } finally {
+                copying = null
+                busy = false
             }
             if (failed > 0) message = if (failed == 1) "One photo could not be added." else "$failed photos could not be added."
         }
     }
 
     fun removePhoto(date: LocalDate, id: String) {
+        copying = copying?.let { if (it.date == date) it.copy(places = it.places - 1) else it }
         scope.launch { journal.removePhoto(date, id) }
     }
 

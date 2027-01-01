@@ -56,8 +56,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import io.github.zyvrae.yearglyph.data.Day
@@ -67,13 +69,17 @@ import io.github.zyvrae.yearglyph.glyph.Glyph
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
+/** Photos on their way to [date]. Places up to [places] belong to them, counting the photos already there. */
+data class Copying(val date: LocalDate, val places: Int)
+
 class DayUi(
     val day: Day,
     val today: LocalDate,
     val field: TextFieldValue,
     val ready: Boolean = true,
     val failed: Boolean = false,
-    val copying: Int = 0,
+    val copying: Copying? = null,
+    val canAdd: Boolean = true,
     val yesterday: LocalDate? = null,
     val back: String? = null,
     val message: String? = null,
@@ -98,7 +104,7 @@ private val TopBar = 60.dp
  * narrow bar at the top, which leaves the rest of the screen to the text.
  */
 @Composable
-fun DayScreen(ui: DayUi, actions: DayActions, writing: Boolean, modifier: Modifier = Modifier) {
+fun DayScreen(ui: DayUi, actions: DayActions, writing: Boolean, modifier: Modifier = Modifier, room: Dp = 0.dp) {
     val date = ui.day.date
     val still = LocalStill.current
     val fold by animateFloatAsState(
@@ -168,7 +174,7 @@ fun DayScreen(ui: DayUi, actions: DayActions, writing: Boolean, modifier: Modifi
                             .fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 14.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) { BasicText("Still writing about yesterday?", style = Type.label) }
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(16.dp))
                     // The glyph itself is drawn above, so that it can travel. This is its place and its touch target.
                     Column(
                         Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(24.dp))
@@ -194,7 +200,10 @@ fun DayScreen(ui: DayUi, actions: DayActions, writing: Boolean, modifier: Modifi
                     cursorBrush = SolidColor(Ink),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 ) { inner ->
-                    Box(Modifier.fillMaxWidth().heightIn(min = 132.dp)) {
+                    // Plenty to tap while empty. Once something is written, no more than it needs, unless the
+                    // keyboard is open: there the photos must not jump at the first letter.
+                    val least = if (ui.field.text.isEmpty()) 132.dp else lerp(48.dp, 132.dp, fold)
+                    Box(Modifier.fillMaxWidth().heightIn(min = least)) {
                         if (ui.ready && ui.field.text.isEmpty()) {
                             BasicText(if (date == ui.today) "Write about today" else "Write about this day", style = Type.body.copy(color = Quiet))
                         }
@@ -202,10 +211,10 @@ fun DayScreen(ui: DayUi, actions: DayActions, writing: Boolean, modifier: Modifi
                     }
                 }
 
-                PhotoRow(ui.day.photos, ui.copying, actions, Modifier.padding(top = 20.dp))
+                PhotoRow(ui.day.photos, ui.copying?.takeIf { it.date == date }?.places ?: 0, ui.canAdd, actions, Modifier.padding(top = 20.dp))
                 if (ui.message != null) BasicText(ui.message, Modifier.padding(top = 14.dp), style = Type.label)
                 if (saved != null && !writing) BasicText(saved, Modifier.padding(top = 14.dp), style = Type.small)
-                Spacer(Modifier.height(if (writing) 20.dp else 112.dp))
+                Spacer(Modifier.height(if (writing) 20.dp else room))
             }
         }
 
@@ -239,10 +248,10 @@ private fun dotted(text: String) = buildAnnotatedString {
 
 /** Room for one line under the glyph at any text size. */
 @Composable
-private fun labelSpace() = with(LocalDensity.current) { 18.sp.toDp() } + 22.dp
+private fun labelSpace() = with(LocalDensity.current) { 18.sp.toDp() } + 14.dp
 
 @Composable
-private fun PhotoRow(photos: List<String>, copying: Int, actions: DayActions, modifier: Modifier) {
+private fun PhotoRow(photos: List<String>, places: Int, canAdd: Boolean, actions: DayActions, modifier: Modifier) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         repeat(MAX_PHOTOS) { i ->
             val place = Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(Panel)
@@ -261,11 +270,11 @@ private fun PhotoRow(photos: List<String>, copying: Int, actions: DayActions, mo
                         Picture.Loading -> Unit
                     }
                 }
-                i < photos.size + copying -> Box(place, contentAlignment = Alignment.Center) {
+                i < places -> Box(place, contentAlignment = Alignment.Center) {
                     BasicText("Adding", style = Type.small)
                 }
                 else -> Box(
-                    place.clickable(role = Role.Button, onClick = actions.onAddPhoto)
+                    place.clickable(canAdd, role = Role.Button, onClick = actions.onAddPhoto)
                         .semantics { contentDescription = "Add a photo" },
                     contentAlignment = Alignment.Center,
                 ) { Cross() }
