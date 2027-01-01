@@ -27,7 +27,7 @@ fun moodWord(x: Double?): String? = when {
     x == null -> null
     x < 0.35 -> "rough day"
     x > 0.65 -> "good day"
-    else -> "middling day"
+    else -> "okay day"
 }
 
 fun photoCount(n: Int): String? = when (n) { 0 -> null; 1 -> "1 photo"; else -> "$n photos" }
