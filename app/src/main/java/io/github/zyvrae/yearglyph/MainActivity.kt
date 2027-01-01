@@ -9,9 +9,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -26,8 +33,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,9 +51,14 @@ import io.github.zyvrae.yearglyph.ui.DayActions
 import io.github.zyvrae.yearglyph.ui.DayScreen
 import io.github.zyvrae.yearglyph.ui.DayUi
 import io.github.zyvrae.yearglyph.ui.LocalPhotos
+import io.github.zyvrae.yearglyph.ui.LocalStill
+import io.github.zyvrae.yearglyph.ui.MoodPad
 import io.github.zyvrae.yearglyph.ui.PhotoViewer
+import io.github.zyvrae.yearglyph.ui.SettingsScreen
 import io.github.zyvrae.yearglyph.ui.Tab
+import io.github.zyvrae.yearglyph.ui.YearScreen
 import io.github.zyvrae.yearglyph.ui.YearglyphTheme
+import io.github.zyvrae.yearglyph.ui.big
 
 class MainActivity : ComponentActivity() {
     private val vm by viewModels<MainViewModel>()
@@ -84,15 +98,66 @@ private fun Root(vm: MainViewModel) {
         vm.writing = keyboard
         vm.checkDate()
     }
+    val page = if (vm.tab == Tab.Year && vm.dayFromYear) Tab.Today else vm.tab
+    val still = LocalStill.current
+    var moodOpen by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(Black)) {
         Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            DayPage(vm, keyboard)
+            Crossfade(page, animationSpec = tween(if (still) 0 else 140), label = "page") {
+                when (it) {
+                    Tab.Today -> DayPage(vm, keyboard) { moodOpen = true }
+                    Tab.Year -> YearPage(vm)
+                    Tab.Settings -> SettingsPage(vm)
+                }
+            }
+        }
+        if (!keyboard) BottomBar(
+            vm.tab, vm::select,
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+        )
+        AnimatedVisibility(
+            moodOpen && page == Tab.Today,
+            enter = fadeIn(tween(if (still) 0 else 140)), exit = fadeOut(tween(if (still) 0 else 140)),
+        ) {
+            val day by vm.day.collectAsStateWithLifecycle()
+            val date = vm.editor.date
+            BackHandler { moodOpen = false }
+            if (day.date == date) MoodPad(
+                if (date == vm.today) "HOW WAS\nTODAY?" else "HOW WAS\n${date.big()}?",
+                day.moodX?.let { x -> day.moodY?.let { y -> x to y } },
+                onSet = { moodOpen = false; vm.setMood(it) },
+                onSkip = { moodOpen = false },
+                onRemove = { moodOpen = false; vm.setMood(null) },
+            )
         }
     }
 }
 
 @Composable
-private fun DayPage(vm: MainViewModel, keyboard: Boolean) {
+private fun YearPage(vm: MainViewModel) {
+    val days by vm.days.collectAsStateWithLifecycle()
+    BackHandler { vm.select(Tab.Today) }
+    YearScreen(days, vm.today, vm::openFromYear)
+}
+
+@Composable
+private fun SettingsPage(vm: MainViewModel) {
+    val export = rememberLauncherForActivityResult(CreateDocument("application/zip"), vm::export)
+    val import = rememberLauncherForActivityResult(OpenDocument(), vm::import)
+    BackHandler { vm.select(Tab.Today) }
+    SettingsScreen(
+        vm.backupState,
+        onExport = { export.launch("yearglyph-${vm.today}.zip") },
+        // Some file apps label a zip as plain data.
+        onImport = { import.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+        onReplace = { vm.answerImport(true) },
+        onKeep = { vm.answerImport(false) },
+        onCancel = vm::cancelImport,
+    )
+}
+
+@Composable
+private fun DayPage(vm: MainViewModel, keyboard: Boolean, onMood: () -> Unit) {
     val stored by vm.day.collectAsStateWithLifecycle()
     val editor = vm.editor
     val day = if (stored.date == editor.date) stored else Day(editor.date)
@@ -107,7 +172,7 @@ private fun DayPage(vm: MainViewModel, keyboard: Boolean) {
     val elsewhere = editor.date != vm.today
     BackHandler(elsewhere) { vm.back() }
 
-    DayScreen(
+    key(editor.date) { DayScreen(
         DayUi(
             day, vm.today, editor.field, editor.ready, editor.failed, vm.copying,
             yesterday = vm.yesterday.takeIf { !elsewhere },
@@ -116,6 +181,7 @@ private fun DayPage(vm: MainViewModel, keyboard: Boolean) {
         ),
         DayActions(
             onText = editor::onChange,
+            onMood = { focus.clearFocus(); onMood() },
             onAddPhoto = {
                 vm.aboutToPick(null)
                 when (MAX_PHOTOS - day.photos.size) { 1 -> one; 2 -> two; else -> three }.launch(images)
@@ -125,7 +191,7 @@ private fun DayPage(vm: MainViewModel, keyboard: Boolean) {
             onBack = vm::back,
         ),
         writing = keyboard,
-    )
+    ) }
     viewing?.let { id ->
         PhotoViewer(
             id,

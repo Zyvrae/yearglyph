@@ -20,6 +20,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -29,15 +30,21 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.zyvrae.yearglyph.data.Day
 import io.github.zyvrae.yearglyph.data.PhotoStore
+import io.github.zyvrae.yearglyph.ui.BackupState
 import io.github.zyvrae.yearglyph.ui.Black
+import io.github.zyvrae.yearglyph.ui.Board
 import io.github.zyvrae.yearglyph.ui.BottomBar
 import io.github.zyvrae.yearglyph.ui.DayActions
 import io.github.zyvrae.yearglyph.ui.DayScreen
 import io.github.zyvrae.yearglyph.ui.DayUi
 import io.github.zyvrae.yearglyph.ui.LocalPhotos
+import io.github.zyvrae.yearglyph.ui.MoodPad
 import io.github.zyvrae.yearglyph.ui.Panel
+import io.github.zyvrae.yearglyph.ui.PhotoViewerContent
+import io.github.zyvrae.yearglyph.ui.SettingsScreen
 import io.github.zyvrae.yearglyph.ui.Tab
 import io.github.zyvrae.yearglyph.ui.Thumbs
+import io.github.zyvrae.yearglyph.ui.YearScreen
 import io.github.zyvrae.yearglyph.ui.YearglyphTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -49,6 +56,8 @@ import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlin.math.cos
+import kotlin.math.sin
 
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w360dp-h800dp-xhdpi")
@@ -73,17 +82,19 @@ class ScreenshotTest {
         return runBlocking { store.import(Uri.fromFile(file))!! }.also { Thumbs.load(store, it) }
     }
 
-    private fun shoot(name: String, tab: Tab? = Tab.Today, content: @Composable BoxScope.() -> Unit) {
+    private fun shoot(name: String, tab: Tab? = Tab.Today, inset: Boolean = true, ready: () -> Boolean = { true }, content: @Composable BoxScope.() -> Unit) {
         compose.setContent {
             YearglyphTheme {
                 CompositionLocalProvider(LocalPhotos provides store) {
                     Box(Modifier.fillMaxSize().background(Black)) {
-                        Box(Modifier.fillMaxSize().padding(top = 28.dp), content = content)
+                        Box(Modifier.fillMaxSize().padding(top = if (inset) 28.dp else 0.dp, bottom = if (tab != null) 16.dp else 0.dp), content = content)
                         if (tab != null) BottomBar(tab, {}, Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp))
                     }
                 }
             }
         }
+        compose.waitUntil(20_000) { ready() }
+        Thread.sleep(150) // The finished bitmap still has to reach the main thread.
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("screenshots/$name.png")
     }
@@ -111,4 +122,51 @@ class ScreenshotTest {
 
     @Test @Config(qualifiers = "w360dp-h800dp-xhdpi", fontScale = 2f)
     fun largeText() = full().let { day -> shoot("text-200") { DayScreen(ui(day), actions, false) } }
+
+    @Test fun moodPad() = shoot("mood-pad", tab = null, inset = false) { MoodPad("HOW WAS\nTODAY?", null, {}, {}, {}, sliders = false) }
+
+    @Test fun moodPadGood() = shoot("mood-pad-good", tab = null, inset = false) { MoodPad("HOW WAS\nTODAY?", 0.8 to 0.75, {}, {}, {}, sliders = false) }
+
+    @Test fun moodPadSliders() = shoot("mood-pad-sliders", tab = null, inset = false) { MoodPad("HOW WAS\nTODAY?", 0.2 to 0.5, {}, {}, {}, sliders = true) }
+
+    private fun year(count: Int, pictures: List<String> = emptyList()): List<Day> = (0 until count).map { i ->
+        val date = first.plusDays(if (count == 1) 0 else i + i / 14L * 2)
+        val mood = if (i % 9 == 4) null else 0.5 + 0.5 * sin(i / 11.0) * cos(i * 1.7)
+        Day(
+            date, "word ".repeat(1 + i * 37 % 230) + "end", mood, mood,
+            if (pictures.isEmpty() || i % 3 == 1) emptyList() else listOf(pictures[i % pictures.size]), 1, 1,
+        )
+    }
+
+    private fun board(name: String, days: List<Day>, photos: Boolean = false, touching: LocalDate? = null, list: Boolean = false) {
+        val today = days.last().date
+        Board.clear()
+        shoot(name, Tab.Year, ready = { list || Board.last?.days == days }) { YearScreen(days, today, {}, list, photos, touching) }
+    }
+
+    @Test fun yearWithOne() = board("year-1", year(1))
+    @Test fun yearWithTwoHundred() = board("year-200", year(200))
+    @Test fun yearTouched() = board("year-touched", year(200), touching = LocalDate.of(2027, 5, 21))
+    @Test fun yearForTalkBack() = board("year-list", year(200), list = true)
+    @Test fun yearPhotos() = board(
+        "year-photos",
+        year(200, listOf(photo(0xFF24324A, 0xFFD9A15B), photo(0xFF54301F, 0xFF101418), photo(0xFF8FA9C4, 0xFF2B3A2C), photo(0xFFB0453A, 0xFF1B1B2B))),
+        photos = true,
+    )
+
+    @Test @Config(qualifiers = "w360dp-h800dp-xhdpi", fontScale = 2f) fun yearLargeText() = board("year-text-200", year(200))
+
+    @Test fun settings() = shoot("settings", Tab.Settings) {
+        SettingsScreen(BackupState.Asking(listOf(first, first.plusDays(3)), 12), {}, {}, {}, {}, {})
+    }
+
+    @Test fun pastDay() = shoot("past-day", Tab.Year) {
+        DayScreen(DayUi(full().copy(date = LocalDate.of(2027, 3, 28), moodX = 0.1), LocalDate.of(2027, 4, 1), TextFieldValue("A hard one."), back = "Year"), actions, false)
+    }
+
+    @Test fun viewer() = photo(0xFF24324A, 0xFFD9A15B).let { id ->
+        shoot("photo", tab = null, ready = { compose.onAllNodesWithContentDescription("Photo").fetchSemanticsNodes().isNotEmpty() }) {
+            PhotoViewerContent(id, {}, {}, {})
+        }
+    }
 }

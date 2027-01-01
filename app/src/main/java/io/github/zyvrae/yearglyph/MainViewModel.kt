@@ -2,6 +2,8 @@ package io.github.zyvrae.yearglyph
 
 import android.app.Application
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -10,10 +12,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import io.github.zyvrae.yearglyph.data.Backup
 import io.github.zyvrae.yearglyph.data.Day
 import io.github.zyvrae.yearglyph.data.DayEditor
 import io.github.zyvrae.yearglyph.data.lateNightYesterday
+import io.github.zyvrae.yearglyph.ui.BackupState
 import io.github.zyvrae.yearglyph.ui.Tab
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,6 +26,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -78,10 +86,14 @@ class MainViewModel(
         val moment = now()
         yesterday = lateNightYesterday(moment)
         val date = moment.toLocalDate()
-        if (date == today || (writing && editor.date == today)) return
-        val wasToday = editor.date == today
-        today = date
-        if (wasToday) open(date)
+        // Never pull the page away from somebody who is writing across midnight.
+        if (date != today && !(writing && editor.date == today)) {
+            val wasToday = editor.date == today
+            today = date
+            if (wasToday) return open(date)
+        }
+        // A night spent on yesterday's page ends at 3:00: in the morning the app opens on today.
+        if (tab == Tab.Today && !writing && editor.date != today && yesterday == null) open(today)
     }
 
     fun select(to: Tab) {
@@ -116,20 +128,13 @@ class MainViewModel(
         val new = newEditor(date)
         editor = new
         saved["date"] = if (date == today) null else date.toString()
-        viewModelScope.launch {
+        scope.launch { // Not tied to this screen: the old text must be saved whatever happens.
             old.flush()
             new.load()
         }
     }
 
     fun leaving() = editor.flushBlocking()
-
-    /** After an import the text on screen may have been replaced. */
-    suspend fun reload() {
-        val new = newEditor(editor.date)
-        new.load()
-        editor = new
-    }
 
     // The date travels through the photo picker in saved state: a phone short of memory may close the app meanwhile.
     private var pickingFor: String?
@@ -171,4 +176,77 @@ class MainViewModel(
         val date = editor.date
         scope.launch { journal.saveMood(date, mood) }
     }
+
+    // Backup
+
+    private val backup = Backup(journal, File(app.filesDir, "staging"))
+    private var incoming: Backup.Incoming? = null
+    var backupState by mutableStateOf<BackupState>(BackupState.Idle)
+        private set
+
+    fun export(to: Uri?) {
+        if (to == null) return
+        working("Exporting. Keep the app open.") {
+            editor.flush()
+            val resolver = getApplication<Application>().contentResolver
+            val done = try {
+                val out = resolver.openOutputStream(to, "wt") ?: throw IOException("No output")
+                backup.export(out, System.currentTimeMillis())
+            } catch (e: Exception) {
+                // Half a backup must not be mistaken for a whole one.
+                try { DocumentsContract.deleteDocument(resolver, to) } catch (_: Exception) { }
+                throw IOException("The export did not finish. Check the free space and try again.", e)
+            }
+            "Exported ${count(done.days, "day")} and ${count(done.photos, "photo")}." + missing(done.missingPhotos)
+        }
+    }
+
+    fun import(from: Uri?) {
+        if (from == null) return
+        working("Reading the backup") {
+            editor.flush()
+            val input = getApplication<Application>().contentResolver.openInputStream(from) ?: throw IOException("This file could not be opened.")
+            val read = backup.read(input)
+            if (read.existing.isEmpty()) return@working finish(read, false)
+            incoming = read
+            backupState = BackupState.Asking(read.existing, read.size)
+            null
+        }
+    }
+
+    fun answerImport(replace: Boolean) {
+        val read = incoming ?: return
+        incoming = null
+        working("Importing") { finish(read, replace) }
+    }
+
+    fun cancelImport() {
+        incoming = null
+        backupState = BackupState.Done("Nothing was changed.")
+        scope.launch(Dispatchers.IO) { backup.discard() }
+    }
+
+    private suspend fun finish(read: Backup.Incoming, replace: Boolean): String {
+        editor.flush()
+        val written = backup.apply(read, replace)
+        // The day on screen may have been replaced: show the imported text, not the old one.
+        val fresh = newEditor(editor.date).apply { load() }
+        withContext(Dispatchers.Main) { if (editor.date == fresh.date) editor = fresh }
+        return "Imported ${count(written, "day")}." + missing(read.missingPhotos)
+    }
+
+    private fun working(what: String, job: suspend () -> String?) {
+        backupState = BackupState.Working(what)
+        scope.launch(Dispatchers.IO) {
+            try {
+                job()?.let { backupState = BackupState.Done(it) }
+            } catch (e: Exception) {
+                Log.e("yearglyph", what, e)
+                backupState = BackupState.Done((e as? IOException)?.message ?: "Something went wrong. Nothing was changed.")
+            }
+        }
+    }
+
+    private fun count(n: Int, what: String) = if (n == 1) "1 $what" else "$n ${what}s"
+    private fun missing(n: Int) = if (n == 0) "" else " ${count(n, "photo")} could not be found."
 }
