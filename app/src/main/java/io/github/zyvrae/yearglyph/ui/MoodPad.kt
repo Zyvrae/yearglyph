@@ -77,7 +77,8 @@ fun MoodPad(
     var y by rememberSaveable { mutableStateOf(initial?.second ?: 0.5) }
     var field by remember { mutableStateOf(Rect.Zero) }
 
-    Box(Modifier.fillMaxSize().background(Black)) {
+    // The empty pointer input keeps touches from falling through to the page below.
+    Box(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { }) {
         // Everything that moves is read while drawing, so dragging never rebuilds the layout.
         if (!sliders) Canvas(Modifier.fillMaxSize()) { if (!field.isEmpty) halftone(field, x.toFloat(), y.toFloat()) }
 

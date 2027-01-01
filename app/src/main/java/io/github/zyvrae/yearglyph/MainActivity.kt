@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zyvrae.yearglyph.data.Day
@@ -101,8 +102,11 @@ private fun Root(vm: MainViewModel) {
     val page = if (vm.tab == Tab.Year && vm.dayFromYear) Tab.Today else vm.tab
     val still = LocalStill.current
     var moodOpen by rememberSaveable { mutableStateOf(false) }
+    val padOpen = moodOpen && page == Tab.Today
     Box(Modifier.fillMaxSize().background(Black)) {
-        Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        // While the mood pad covers the page, TalkBack must not wander behind it.
+        val behind = if (padOpen) Modifier.clearAndSetSemantics { } else Modifier
+        Box(behind.fillMaxSize().safeDrawingPadding().imePadding()) {
             Crossfade(page, animationSpec = tween(if (still) 0 else 140), label = "page") {
                 when (it) {
                     Tab.Today -> DayPage(vm, keyboard) { moodOpen = true }
@@ -111,12 +115,12 @@ private fun Root(vm: MainViewModel) {
                 }
             }
         }
-        if (!keyboard) BottomBar(
+        if (!keyboard && !padOpen) BottomBar(
             vm.tab, vm::select,
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
         )
         AnimatedVisibility(
-            moodOpen && page == Tab.Today,
+            padOpen,
             enter = fadeIn(tween(if (still) 0 else 140)), exit = fadeOut(tween(if (still) 0 else 140)),
         ) {
             val day by vm.day.collectAsStateWithLifecycle()
