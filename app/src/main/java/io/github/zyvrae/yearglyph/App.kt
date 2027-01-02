@@ -5,6 +5,7 @@ import io.github.zyvrae.yearglyph.data.Journal
 import io.github.zyvrae.yearglyph.data.JournalDb
 import io.github.zyvrae.yearglyph.data.PhotoStore
 import io.github.zyvrae.yearglyph.ui.Board
+import io.github.zyvrae.yearglyph.ui.Months
 import io.github.zyvrae.yearglyph.ui.Thumbs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ class App : Application() {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_BACKGROUND) {
             Board.clear()
+            Months.clear()
             Thumbs.clear()
         }
     }

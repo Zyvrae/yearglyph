@@ -69,11 +69,15 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.translate
@@ -306,19 +310,20 @@ fun DayScreen(
                 val glyphX = lerp(width - right - margin - big, x, f)
                 val glyphY = lerp(headTop + back, pinTop + safeTop + (TopBar.roundToPx() - small) / 2, f)
                 halo.placeWithLayer(glyphX + lerp(big, small, f) / 2 - halo.width / 2, lerp(headTop + back + big / 2, pinTop + safeTop, f) - halo.height / 2) {
+                    compositingStrategy = CompositingStrategy.ModulateAlpha // One gradient needs no buffer of its own.
                     alpha = 1 - f * 0.55f
                 }
                 if (f < 1f) {
-                    head.placeWithLayer(x, headTop) { alpha = (1 - 2 * f).coerceAtLeast(0f); translationY = -f * 24.dp.toPx() }
-                    late?.placeWithLayer(x, lateTop) { alpha = (1 - 2 * f).coerceAtLeast(0f) }
-                    adder?.placeWithLayer(x, collageTop) { alpha = (1 - 2 * f).coerceAtLeast(0f) }
-                    quiet.placeWithLayer(x, lineTop) { alpha = (1 - 2 * f).coerceAtLeast(0f) }
+                    head.placeWithLayer(x, headTop) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = (1 - 2 * f).coerceAtLeast(0f); translationY = -f * 24.dp.toPx() }
+                    late?.placeWithLayer(x, lateTop) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = (1 - 2 * f).coerceAtLeast(0f) }
+                    adder?.placeWithLayer(x, collageTop) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = (1 - 2 * f).coerceAtLeast(0f) }
+                    quiet.placeWithLayer(x, lineTop) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = (1 - 2 * f).coerceAtLeast(0f) }
                 }
                 tap.place(x, textTop + body.height)
                 body.place(x, textTop)
                 if (f > 0f) {
-                    topBar.placeWithLayer(0, pinTop, 1f) { alpha = f }
-                    low.placeWithLayer(0, pinBottom, 1f) { alpha = f }
+                    topBar.placeWithLayer(0, pinTop, 1f) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = f }
+                    low.placeWithLayer(0, pinBottom, 1f) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = f }
                 }
                 tiles.forEachIndexed { i, tile ->
                     tile.place(
@@ -394,18 +399,17 @@ internal fun collage(count: Int, width: Int, gap: Int, most: Int): List<IntRect>
     }
 }
 
-/** A faint grid behind the words, moving with them. One call draws all of its dots. */
+/** A faint grid behind the words, moving with them: one small tile, repeated by the GPU in a single call. */
 private fun Modifier.dotGrid(fold: State<Float>, scroll: ScrollState) = drawWithCache {
-    val pitch = GridPitch.toPx()
-    val across = (size.width / pitch).toInt()
-    val edge = (size.width - across * pitch) / 2
-    val down = (size.height / pitch).toInt() + 2
-    val points = ArrayList<Offset>((across + 1) * down)
-    for (row in 0 until down) for (column in 0..across) points += Offset(edge + column * pitch, row * pitch)
+    val pitch = GridPitch.roundToPx()
+    val tile = ImageBitmap(pitch, pitch)
+    androidx.compose.ui.graphics.Canvas(tile).drawCircle(Offset(pitch / 2f, pitch / 2f), 0.75.dp.toPx(), Paint().apply { color = GridDot })
+    val brush = ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
+    val edge = ((size.width - pitch) / 2) % pitch
     onDrawBehind {
         val shown = fold.value
-        if (shown > 0f) translate(top = -(scroll.value % pitch)) {
-            drawPoints(points, PointMode.Points, GridDot.copy(alpha = shown), 1.5.dp.toPx(), StrokeCap.Round)
+        if (shown > 0f) translate(edge - pitch, -(scroll.value % pitch).toFloat()) {
+            drawRect(brush, size = Size(size.width + 2 * pitch, size.height + pitch), alpha = shown)
         }
     }
 }

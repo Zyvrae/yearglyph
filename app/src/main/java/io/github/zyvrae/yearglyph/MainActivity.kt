@@ -47,6 +47,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
@@ -228,7 +229,7 @@ private fun GrowingCard(from: () -> Rect?, progress: () -> Float, content: @Comp
         .drawBehind { drawRect(lerp(Panel, Black, progress().coerceIn(0f, 1f))) }
         .pointerInput(Unit) { },
 ) {
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((progress() - 0.15f) / 0.5f).coerceIn(0f, 1f) }) { content() }
+    Box(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = ((progress() - 0.15f) / 0.5f).coerceIn(0f, 1f) }) { content() }
 }
 
 private data class TopPart(val height: Float, val radius: Float) : Shape {
