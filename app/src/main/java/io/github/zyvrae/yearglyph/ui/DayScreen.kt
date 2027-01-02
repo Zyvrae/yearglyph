@@ -5,12 +5,10 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -28,10 +26,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,6 +43,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -59,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -98,6 +98,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -113,6 +114,8 @@ import io.github.zyvrae.yearglyph.data.PhotoStore
 import io.github.zyvrae.yearglyph.glyph.Glyph
 import java.time.LocalDate
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
 /** Photos on their way to [date]. Places up to [places] belong to them, counting the photos already there. */
@@ -169,19 +172,21 @@ private class Geometry {
 fun DayScreen(
     ui: DayUi, text: DayText, saved: () -> String?, actions: DayActions, writing: Boolean,
     modifier: Modifier = Modifier, room: Dp = 0.dp, insets: WindowInsets = screenInsets, paused: Boolean = false,
+    ime: WindowInsets = WindowInsets.ime,
 ) {
     val still = LocalStill.current
     val view = LocalView.current
     val focus = remember { FocusRequester() }
     val focused = remember { mutableStateOf(false) }
     val keys = LocalFocusManager.current
-    val ime = WindowInsets.ime
     val fold = animateFloatAsState(
         if (writing) 1f else 0f, tween(if (still) 0 else 300, easing = FastOutSlowInEasing), label = "fold",
     )
     val scroll = rememberScrollState()
     val geometry = remember { Geometry() }
+    val lying = lyingDown()
     val viewport = remember { mutableIntStateOf(0) }
+    val page = remember { derivedStateOf { scroll.value / viewport.intValue.coerceAtLeast(1) } }
     val laidOut = remember { mutableStateOf<TextLayoutResult?>(null, neverEqualPolicy()) }
     val lit by remember(ui.photos, ui.moodX, text) {
         derivedStateOf { Glyph.lit(text.words, ui.photos.size, ui.moodX != null) }
@@ -210,7 +215,7 @@ fun DayScreen(
     FollowCursor(text, writing, fold, scroll, viewport, geometry, laidOut, still)
 
     Box(
-        modifier.fillMaxSize().background(Black).imePadding().clipToBounds()
+        modifier.fillMaxSize().background(Black).windowInsetsPadding(ime).clipToBounds()
             .layout { measurable, constraints ->
                 viewport.intValue = constraints.maxHeight
                 measurable.measure(constraints).run { layout(width, height) { place(0, 0) } }
@@ -222,13 +227,17 @@ fun DayScreen(
             modifier = Modifier.fillMaxSize().verticalScroll(scroll, enabled = ui.loaded),
             contents = listOf(
                 { Glow(glow, lit > 0) },
-                { Header(ui, actions) },
+                { Header(ui, actions, if (lying) 0.dp else BigGlyph + 12.dp) },
                 { if (ui.yesterday != null) Yesterday(actions.onYesterday) },
                 {
                     Words(ui, text, Modifier.focusRequester(focus).onFocusChanged {
                         focused.value = it.isFocused
                         if (it.isFocused) actions.onWrite()
-                    }, color) { laidOut.value = it }
+                    }, color, laidOut, { focused.value }) {
+                        val screen = viewport.intValue.toFloat()
+                        val from = (page.value - 1) * screen - geometry.textTop
+                        from..from + 3 * screen
+                    }
                 },
                 // Everything below the words belongs to them too: a tap there starts writing.
                 { Box(Modifier.pointerInput(Unit) { detectTapGestures { focus.requestFocus() } }) },
@@ -261,40 +270,47 @@ fun DayScreen(
             val small = SmallGlyph.roundToPx()
             val gap = Gap.roundToPx()
 
+            // Lying down, the words stand between the date and the glyph. They keep that place while writing.
+            val dateWidth = if (lying) 176.dp.roundToPx() else inner
+            val textX = if (lying) x + dateWidth + margin else x
+            val textWidth = if (lying) inner - dateWidth - big - 2 * margin else inner
+
             // At rest.
-            val head = header.first().measure(Constraints.fixedWidth(inner))
+            val head = header.first().measure(Constraints.fixedWidth(dateWidth))
             val back = if (ui.back != null) 48.dp.roundToPx() else 0
             val headTop = safeTop + if (ui.back != null) 0 else 16.dp.roundToPx()
-            var y = headTop + maxOf(head.height, back + big) + 16.dp.roundToPx()
-            val late = yesterday.firstOrNull()?.measure(Constraints.fixedWidth(inner))
+            var y = headTop + if (lying) back else maxOf(head.height, back + big) + 16.dp.roundToPx()
+            val late = yesterday.firstOrNull()?.measure(Constraints.fixedWidth(textWidth))
             val lateTop = y
             if (late != null) y += late.height + 16.dp.roundToPx()
             val restText = y
-            val body = words.first().measure(Constraints(minWidth = inner, maxWidth = inner))
+            val body = words.first().measure(Constraints(minWidth = textWidth, maxWidth = textWidth))
             val blank = text.words == 0 && ui.photos.isEmpty()
             val room0 = maxOf(body.height, (if (blank) 196.dp else 30.dp).roundToPx())
             val collageTop = restText + room0 + 16.dp.roundToPx()
-            val places = collage(photos.size, inner, gap, 280.dp.roundToPx())
-            val adder = if (photos.isEmpty()) add.first().measure(Constraints.fixedWidth(inner)) else null
+            val places = collage(photos.size, textWidth, gap, 280.dp.roundToPx())
+            val adder = if (photos.isEmpty()) add.first().measure(Constraints.fixedWidth(textWidth)) else null
             val collageHeight = adder?.height ?: places.maxOf { it.bottom }
             val lineTop = collageTop + collageHeight + 4.dp.roundToPx()
-            val quiet = line.first().measure(Constraints.fixedWidth(inner))
-            val restEnd = lineTop + quiet.height + room.roundToPx()
+            val quiet = line.first().measure(Constraints.fixedWidth(textWidth))
+            val restEnd = maxOf(lineTop + quiet.height, headTop + head.height) + room.roundToPx()
 
             // While writing.
             val topBar = top.first().measure(Constraints.fixedWidth(width))
             val low = bar.first().measure(Constraints.fixedWidth(width))
             val writeText = safeTop + TopBar.roundToPx() + 12.dp.roundToPx()
-            val writeEnd = writeText + body.height + 24.dp.roundToPx() + low.height + safeBottom
+            // Lying down, the keyboard leaves room for one bar only: it pushes the lower one out.
+            val barHeight = if (lying) (low.height * (1 - ime.getBottom(this) / 120.dp.toPx()).coerceIn(0f, 1f)).roundToInt() else low.height
+            val writeEnd = writeText + body.height + 24.dp.roundToPx() + barHeight + safeBottom
 
             val textTop = lerp(restText, writeText, f)
             val height = maxOf(viewport.intValue, lerp(restEnd, writeEnd, f))
             geometry.textTop = textTop.toFloat()
             geometry.barTop = lerp(safeTop, safeTop + TopBar.roundToPx(), f).toFloat()
-            geometry.barBottom = lerp(room.roundToPx(), low.height + safeBottom, f).toFloat()
+            geometry.barBottom = lerp(room.roundToPx(), barHeight + safeBottom, f).toFloat()
 
             val tap = tapArea.first().measure(
-                Constraints.fixed(inner, lerp(room0 - body.height, (height - writeText - body.height).coerceAtLeast(0), f).coerceAtLeast(0)),
+                Constraints.fixed(textWidth, lerp(room0 - body.height, (height - writeText - body.height).coerceAtLeast(0), f).coerceAtLeast(0)),
             )
             val halo = glowBox.first().measure(Constraints.fixed(520.dp.roundToPx(), 520.dp.roundToPx()))
             val symbol = glyph.first().measure(Constraints.fixed(big, big))
@@ -306,7 +322,7 @@ fun DayScreen(
             layout(width, height) {
                 // Elements that stay put while the words scroll below them.
                 val pinTop = scroll.value
-                val pinBottom = scroll.value + viewport.intValue - safeBottom - low.height
+                val pinBottom = scroll.value + viewport.intValue - safeBottom - barHeight
                 val glyphX = lerp(width - right - margin - big, x, f)
                 val glyphY = lerp(headTop + back, pinTop + safeTop + (TopBar.roundToPx() - small) / 2, f)
                 halo.placeWithLayer(glyphX + lerp(big, small, f) / 2 - halo.width / 2, lerp(headTop + back + big / 2, pinTop + safeTop, f) - halo.height / 2) {
@@ -315,19 +331,19 @@ fun DayScreen(
                 }
                 if (f < 1f) {
                     head.placeWithLayer(x, headTop) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = (1 - 2 * f).coerceAtLeast(0f); translationY = -f * 24.dp.toPx() }
-                    late?.placeWithLayer(x, lateTop) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = (1 - 2 * f).coerceAtLeast(0f) }
-                    adder?.placeWithLayer(x, collageTop) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = (1 - 2 * f).coerceAtLeast(0f) }
-                    quiet.placeWithLayer(x, lineTop) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = (1 - 2 * f).coerceAtLeast(0f) }
+                    late?.placeWithLayer(textX, lateTop) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = (1 - 2 * f).coerceAtLeast(0f) }
+                    adder?.placeWithLayer(textX, collageTop) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = (1 - 2 * f).coerceAtLeast(0f) }
+                    quiet.placeWithLayer(textX, lineTop) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = (1 - 2 * f).coerceAtLeast(0f) }
                 }
-                tap.place(x, textTop + body.height)
-                body.place(x, textTop)
+                tap.place(textX, textTop + body.height)
+                body.place(textX, textTop)
                 if (f > 0f) {
                     topBar.placeWithLayer(0, pinTop, 1f) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = f }
                     low.placeWithLayer(0, pinBottom, 1f) { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = f }
                 }
                 tiles.forEachIndexed { i, tile ->
                     tile.place(
-                        x + lerp(places[i].left, i * (thumb + ThumbGap.roundToPx()), f),
+                        lerp(textX + places[i].left, x + i * (thumb + ThumbGap.roundToPx()), f),
                         lerp(collageTop + places[i].top, pinBottom + (low.height - thumb) / 2, f), 2f,
                     )
                 }
@@ -434,7 +450,7 @@ private fun Glow(color: Color, on: Boolean) {
 }
 
 @Composable
-private fun Header(ui: DayUi, actions: DayActions) {
+private fun Header(ui: DayUi, actions: DayActions, beside: Dp) {
     Column(Modifier.fillMaxWidth()) {
         if (ui.back != null) Row(
             Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = actions.onBack).padding(end = 16.dp),
@@ -443,7 +459,7 @@ private fun Header(ui: DayUi, actions: DayActions) {
             BackArrow()
             BasicText(ui.back, Modifier.padding(start = 6.dp), style = Type.label)
         }
-        Column(Modifier.fillMaxWidth().padding(end = BigGlyph + 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(end = beside)) {
             BigDots(
                 ui.date.dayOfMonth.toString() + "\n" + ui.date.month(), 72.dp,
                 Modifier.semantics { heading(); contentDescription = ui.date.plain() },
@@ -472,29 +488,64 @@ private fun Yesterday(onClick: () -> Unit) = Box(
     contentAlignment = Alignment.CenterStart,
 ) { BasicText("Still writing about yesterday?", style = Type.label) }
 
-@OptIn(ExperimentalFoundationApi::class)
-private val NoJump = object : BringIntoViewSpec {
-    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = 0f
-}
+/** From this many characters on, a day draws its own lines. */
+private const val LONG = 4_000
 
-/** The only part of the page that is composed again for every letter. */
+/**
+ * The only part of the page that is composed again for every letter.
+ *
+ * The text field draws every line of a text for every letter, seen or not, and Android before version 12 copies
+ * the whole text for each line: with 50,000 characters the keyboard gave up and letters were lost. So the field
+ * of a long day is measured but not placed, and only the lines in [near] are drawn here. While something is
+ * selected the field draws itself, with its handles and its menu.
+ */
 @Composable
-private fun Words(ui: DayUi, text: DayText, modifier: Modifier, color: Color, onLayout: (TextLayoutResult) -> Unit) {
+private fun Words(
+    ui: DayUi, text: DayText, modifier: Modifier, color: Color, laidOut: MutableState<TextLayoutResult?>,
+    focused: () -> Boolean, near: () -> ClosedFloatingPointRange<Float>,
+) {
     val cursor = remember(color) { SolidColor(color) }
+    val still = LocalStill.current
+    val own = text.field.text.length > LONG && text.field.selection.collapsed
+    val measurer = rememberTextMeasurer(64)
+    val shown = remember { mutableStateOf(true) }
+    if (own) LaunchedEffect(text.field, still) {
+        shown.value = true
+        while (!still) {
+            delay(500)
+            shown.value = !shown.value
+        }
+    }
     CompositionLocalProvider(LocalBringIntoViewSpec provides NoJump) {
         BasicTextField(
             text.field, text::onChange, modifier,
             readOnly = !text.ready,
             textStyle = Type.body,
             cursorBrush = cursor,
-            onTextLayout = onLayout,
+            onTextLayout = { laidOut.value = it },
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         ) { inner ->
-            Box {
+            val at = text.field.selection.start
+            Box(
+                if (!own) Modifier else Modifier.drawBehind {
+                    val result = laidOut.value ?: return@drawBehind
+                    val part = near()
+                    drawLines(result, measurer, part.start, part.endInclusive)
+                    if (focused() && shown.value) {
+                        val line = result.getCursorRect(at.coerceAtMost(result.layoutInput.text.length))
+                        val x = line.left.coerceIn(1.dp.toPx(), size.width - 1.dp.toPx())
+                        drawLine(color, Offset(x, line.top), Offset(x, line.bottom), 2.dp.toPx())
+                    }
+                },
+            ) {
                 if (text.ready && text.field.text.isEmpty()) {
                     BasicText(if (ui.date == ui.today) "Write about today" else "Write about this day", style = Type.body.copy(color = Quiet))
                 }
-                inner()
+                Box(
+                    if (!own) Modifier else Modifier.layout { field, constraints ->
+                        field.measure(constraints).run { layout(width, height) {} }
+                    },
+                ) { inner() }
             }
         }
     }
@@ -543,7 +594,7 @@ private fun WritingTop(date: LocalDate, text: DayText, onDone: () -> Unit, inset
         Column(Modifier.weight(1f)) {
             BasicText(date.withWeekday(), style = Type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicText(
-                if (text.failed) "Not saved yet. Trying again." else if (text.words == 1) "1 word" else "${text.words} words",
+                text.problem ?: if (text.words == 1) "1 word" else "${text.words} words",
                 style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }

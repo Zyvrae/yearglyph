@@ -18,6 +18,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -98,7 +99,7 @@ class ScreenshotTest {
     private class Written(override val field: TextFieldValue, override val date: LocalDate) : DayText {
         override val words = Glyph.words(field.text)
         override val ready = true
-        override val failed = false
+        override val problem = null
         override fun onChange(value: TextFieldValue) = Unit
     }
 
@@ -124,11 +125,11 @@ class ScreenshotTest {
     private fun full() = Day(first, story, 0.82, 0.7, pictures(), evening, evening)
 
     @Composable
-    private fun Page(day: Day, room: Dp, writing: Boolean = false, today: LocalDate = first, back: String? = null, yesterday: LocalDate? = null, copying: Copying? = null, modifier: Modifier = Modifier, space: WindowInsets = insets) =
+    private fun Page(day: Day, room: Dp, writing: Boolean = false, today: LocalDate = first, back: String? = null, yesterday: LocalDate? = null, copying: Copying? = null, modifier: Modifier = Modifier, space: WindowInsets = insets, keyboard: Dp = 0.dp) =
         DayScreen(
             DayUi(day.date, today, day.photos, day.moodX, copying = copying, canAdd = copying == null, yesterday = yesterday, back = back),
             Written(TextFieldValue(day.text, TextRange(day.text.length)), day.date),
-            { if (day.isEmpty) null else savedLine(day.editedAt, today) }, DayActions(), writing, modifier, room, space,
+            { if (day.isEmpty) null else savedLine(day.editedAt, today) }, DayActions(), writing, modifier, room, space, ime = WindowInsets(bottom = keyboard),
         )
 
     private fun day(name: String, day: Day, tab: Tab = Tab.Today, before: () -> Unit = {}) = shoot(name, tab, before = before) { Page(day, it) }
@@ -171,6 +172,15 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w360dp-h800dp-xhdpi", fontScale = 2f) fun writingLargeText() = writing("writing-text-200", full(), 250.dp)
     @Test @Config(qualifiers = "w360dp-h800dp-xhdpi", fontScale = 2f) fun largeText() = day("text-200", full())
     @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun landscape() = day("today-landscape", full())
+    /** The bars and the keyboard once left no room for the line being written. */
+    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun writingLandscape() {
+        shoot("writing-landscape", tab = null) { Page(full(), 0.dp, writing = true, space = WindowInsets(top = 24.dp), keyboard = 200.dp) }
+        val top = compose.onNodeWithText("Done").getBoundsInRoot().bottom
+        val bottom = minOf(160.dp, compose.onNodeWithText("Good day").getUnclippedBoundsInRoot().top)
+        assertTrue("Only ${bottom - top} left to write in", bottom - top >= 48.dp)
+    }
+
+    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun yearLandscape() = board("year-landscape", year(200, LocalDate.of(2027, 7, 20), pictures()), start = YearStart(year = true))
     @Test @Config(qualifiers = "w320dp-h533dp-hdpi") fun smallScreen() = day("today-small", full())
 
     @Test fun pastDay() = shoot("past-day", Tab.Year) {
@@ -211,7 +221,7 @@ class ScreenshotTest {
     @Test fun monthPhotos() = board("month-photos", year(365, silvester, pictures()), start = YearStart(photos = true))
     @Test fun monthNothing() = board("month-nothing", year(40, LocalDate.of(2027, 2, 20), pictures()), LocalDate.of(2027, 2, 24), YearStart(chosen = LocalDate.of(2027, 2, 22)))
     @Test @Config(qualifiers = "w360dp-h800dp-xhdpi", fontScale = 2f) fun monthLargeText() = board("month-text-200", year(60, march, pictures()))
-    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun monthLandscape() = board("month-landscape", year(60, march, pictures()))
+    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun monthLandscape() = board("month-landscape", year(60, LocalDate.of(2027, 3, 17), pictures()))
     @Test @Config(qualifiers = "w320dp-h533dp-hdpi") fun monthSmall() = board("month-small", year(60, march, pictures()))
 
     @Test fun yearTwo() = board("year-2", year(2, second), start = YearStart(year = true))

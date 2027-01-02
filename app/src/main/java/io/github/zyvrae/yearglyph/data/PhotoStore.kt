@@ -3,6 +3,8 @@ package io.github.zyvrae.yearglyph.data
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
@@ -10,15 +12,15 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Keeps private copies of pictures. Each is decoded to upright pixels and written as a new JPEG,
@@ -37,7 +39,7 @@ class PhotoStore(private val resolver: ContentResolver, filesDir: File) {
         oneAtATime.withLock {
             val id = newId()
             try {
-                val bitmap = decode(source)
+                val bitmap = onWhite(decode(source))
                 writeJpeg(bitmap, photo(id), 90)
                 writeThumb(id, bitmap)
                 id
@@ -58,6 +60,17 @@ class PhotoStore(private val resolver: ContentResolver, filesDir: File) {
         photoDir.mkdirs()
         check(file.renameTo(photo(id))) { "Could not move a photo into place" }
         return id
+    }
+
+    /** Free bytes on the disk. Replaced in tests. */
+    internal var free: () -> Long = { filesDir.usableSpace }
+    val isFull get() = free() < 20_000_000
+
+    /** A copy that was cut off leaves a `.part` file. Only those go: a whole picture is never deleted on a guess. */
+    suspend fun clearLeftovers() = withContext(Dispatchers.IO) {
+        oneAtATime.withLock {
+            for (dir in listOf(photoDir, thumbDir)) dir.listFiles { file -> file.name.endsWith(".part") }?.forEach { it.delete() }
+        }
     }
 
     fun delete(id: String) {
@@ -82,6 +95,14 @@ class PhotoStore(private val resolver: ContentResolver, filesDir: File) {
         val longest = max(bounds.outWidth, bounds.outHeight)
         if (longest <= 0) return null
         return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample(longest, side) })
+    }
+
+    /** A JPEG has no transparency, and a black drawing would vanish on black. */
+    private fun onWhite(bitmap: Bitmap): Bitmap {
+        if (!bitmap.hasAlpha()) return bitmap
+        val flat = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+        Canvas(flat).apply { drawColor(Color.WHITE); drawBitmap(bitmap, 0f, 0f, null) }
+        return flat
     }
 
     private fun decode(source: Uri): Bitmap =

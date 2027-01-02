@@ -19,6 +19,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -78,10 +80,10 @@ class AutosaveTest {
         dao.failing = true
         editor.type("Keep me")
         advanceTimeBy(600); runCurrent()
-        assertTrue(editor.failed)
+        assertNotNull(editor.problem)
         dao.failing = false
         advanceTimeBy(2_100); runCurrent()
-        assertFalse(editor.failed)
+        assertNull(editor.problem)
         assertEquals("Keep me", stored())
     }
 

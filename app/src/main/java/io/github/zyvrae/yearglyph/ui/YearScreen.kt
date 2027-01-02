@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -63,7 +64,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -114,6 +114,7 @@ import java.time.temporal.WeekFields
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -181,6 +182,7 @@ fun YearScreen(
             }
         }
 
+        val lying = lyingDown()
         val viewport = remember { mutableIntStateOf(0) }
         Box(
             Modifier.fillMaxSize().windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal)).layout { measurable, constraints ->
@@ -191,6 +193,11 @@ fun YearScreen(
             val scroll = rememberScrollState()
             Column(Modifier.fillMaxSize().sinkAtTop(insets, { scroll.value }).verticalScroll(scroll).padding(horizontal = Margin)) {
                 Spacer(Modifier.windowInsetsTopHeight(insets))
+                val count = @Composable {
+                    val written = if (yearView) ofYear.size else ofYear.count { it.date.monthValue == month.monthValue }
+                    BasicText((if (yearView) "" else "${month.year}, ") + written(written), Modifier.padding(end = 12.dp), style = Type.quiet)
+                }
+                val slide = @Composable { Slide(listOf("Month", "Year"), if (yearView) 1 else 0, { zoom.value }, { yearView = it == 1 }) }
                 var headHeight by remember { mutableIntStateOf(0) }
                 Column(Modifier.onSizeChanged { headHeight = it.height }) {
                     Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -200,25 +207,37 @@ fun YearScreen(
                             { fadeIn(tween(if (still) 0 else 180)) togetherWith fadeOut(tween(if (still) 0 else 120)) using null }, label = "title",
                         ) { BigDots(it, 50.dp, Modifier.semantics { heading(); contentDescription = it.lowercase().sentence() }) }
                         if (yearView) OtherYears(month.year, firstYear, lastYear) { goTo(LocalDate.of(it, month.monthValue, 1)) }
+                        if (lying) {
+                            count()
+                            slide()
+                        }
                         ViewButton(photos) { photos = !photos }
                     }
-                    FlowRow(
+                    if (lying) Spacer(Modifier.height(8.dp)) else FlowRow(
                         Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), Arrangement.SpaceBetween,
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val count = if (yearView) ofYear.size else ofYear.count { it.date.monthValue == month.monthValue }
-                        BasicText((if (yearView) "" else "${month.year}, ") + written(count), Modifier.padding(end = 12.dp), style = Type.quiet)
-                        Slide(listOf("Month", "Year"), if (yearView) 1 else 0, { zoom.value }, { yearView = it == 1 })
+                        count()
+                        slide()
                     }
                 }
                 val below = with(LocalDensity.current) { insets.getTop(this) + headHeight + room.roundToPx() + 4.dp.roundToPx() }
                 Layout(
                     contents = listOf(
                         {
-                            if (inMonth) Column(Modifier.fillMaxWidth()) {
+                            val calendar = @Composable {
                                 Weekdays(today)
                                 MonthPager(pager, firstYear, days, photos, today, chosen) { chosenDay = it.toEpochDay() }
-                                DayCard(byDate[chosen] ?: Day(chosen), today, onOpen, Modifier.padding(top = 12.dp))
+                            }
+                            val card = @Composable { DayCard(byDate[chosen] ?: Day(chosen), today, onOpen, Modifier.padding(top = 12.dp)) }
+                            if (inMonth) {
+                                if (lying) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(Margin * 2)) {
+                                    Column(Modifier.weight(1f)) { calendar() }
+                                    Box(Modifier.weight(1f)) { card() }
+                                } else Column(Modifier.fillMaxWidth()) {
+                                    calendar()
+                                    card()
+                                }
                             }
                         },
                         {
@@ -239,9 +258,7 @@ fun YearScreen(
                         },
                     ),
                     // While it zooms the board is larger than its place: it may reach the sides, but not the title.
-                    modifier = Modifier.drawWithContent {
-                        clipRect(-Margin.toPx(), 0f, size.width + Margin.toPx(), Float.MAX_VALUE) { this@drawWithContent.drawContent() }
-                    },
+                    modifier = Modifier.toTheSides(below = true),
                 ) { (one, all), constraints ->
                     val boardHeight = (viewport.intValue - below).coerceAtLeast(240.dp.roundToPx())
                     val calendar = one.firstOrNull()?.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
@@ -350,23 +367,24 @@ private fun MonthPager(
     val text = with(density) { minOf(12.sp.toPx(), 18.dp.toPx()) }
     val row = with(density) { 32.dp.toPx() + text * 1.6f }
     fun shape(page: Int, width: Int) = MonthShape(YearMonth.of(firstYear, 1).plusMonths(page.toLong()), first, width, row)
-    HorizontalPager(
-        pager, contentPadding = PaddingValues(horizontal = Margin), pageSpacing = Margin * 2, beyondViewportPageCount = 1, verticalAlignment = Alignment.Top,
-        // Five or six weeks: the card below moves with the finger instead of jumping.
-        modifier = Modifier.clipToBounds().layout { measurable, constraints ->
-            val at = pager.currentPage + pager.currentPageOffsetFraction
-            val from = at.toInt()
-            val to = (from + 1).coerceAtMost(pager.pageCount - 1)
-            val rows = lerp(shape(from, 7).rows.toFloat(), shape(to, 7).rows.toFloat(), at - from)
-            val height = (rows * row).roundToInt()
-            // As wide as the screen, so that months leave at its edge and the glow of today is not cut.
-            val margin = Margin.roundToPx()
-            val placeable = measurable.measure(Constraints.fixed(constraints.maxWidth + 2 * margin, (6 * row).roundToInt()))
-            layout(constraints.maxWidth, height) { placeable.place(-margin, 0) }
-        },
-    ) { page ->
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val shape = remember(page, constraints.maxWidth, row, first) { shape(page, constraints.maxWidth) }
+    BoxWithConstraints {
+        val width = constraints.maxWidth
+        HorizontalPager(
+            pager, contentPadding = PaddingValues(horizontal = Margin), pageSpacing = Margin * 2, beyondViewportPageCount = 1, verticalAlignment = Alignment.Top,
+            // Five or six weeks: the card below moves with the finger instead of jumping.
+            modifier = Modifier.toTheSides().layout { measurable, constraints ->
+                val at = pager.currentPage + pager.currentPageOffsetFraction
+                val from = at.toInt()
+                val to = (from + 1).coerceAtMost(pager.pageCount - 1)
+                val rows = lerp(shape(from, 7).rows.toFloat(), shape(to, 7).rows.toFloat(), at - from)
+                val height = (rows * row).roundToInt()
+                // As wide as the screen, so that months leave at its edge and the glow of today is not cut.
+                val margin = Margin.roundToPx()
+                val placeable = measurable.measure(Constraints.fixed(constraints.maxWidth + 2 * margin, (6 * row).roundToInt()))
+                layout(constraints.maxWidth, height) { placeable.place(-margin, 0) }
+            },
+        ) { page ->
+            val shape = remember(page, width, row, first) { shape(page, width) }
             MonthView(remember(days, shape) { days.filter { YearMonth.from(it.date) == shape.month } }, shape, photos, today, chosen, text, onChoose)
         }
     }
@@ -411,7 +429,7 @@ private fun MonthView(
 private fun DayCard(day: Day, today: LocalDate, onOpen: (LocalDate, Rect?, Boolean) -> Unit, modifier: Modifier = Modifier) {
     val still = LocalStill.current
     val place = remember { arrayOfNulls<Rect>(1) }
-    val open = day.date <= today
+    val open = day.date <= today || !day.isEmpty // The clock may have been set back.
     Box(
         modifier.fillMaxWidth().onGloballyPositioned { place[0] = it.boundsInRoot() }
             .clip(RoundedCornerShape(24.dp)).background(Panel)
@@ -453,7 +471,7 @@ private fun DaySummary(day: Day, today: LocalDate, write: (() -> Unit)?, hint: S
 private fun CardPicture(day: Day, photo: String?, lit: Int) {
     if (photo != null) Box(Modifier.size(120.dp).clip(RoundedCornerShape(20.dp)).background(Black), contentAlignment = Alignment.Center) {
         PhotoFill(photo, PhotoStore.THUMB_SIDE)
-    } else Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) { GlyphView(day.date, lit, day.moodX, Modifier.size(92.dp), glow = false) }
+    } else Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) { StillGlyph(day.date, lit, day.moodX, Modifier.size(92.dp)) }
 }
 
 @Composable
@@ -462,16 +480,16 @@ private fun CardWords(day: Day, today: LocalDate, photo: String?, lit: Int, writ
         Column(Modifier.weight(1f)) {
             BasicText(day.date.plain(), style = Type.title)
             val detail = when {
-                day.date > today -> "Still to come"
+                day.date > today && day.isEmpty -> "Still to come"
                 day.isEmpty -> hint ?: "Nothing written"
                 else -> listOfNotNull(moodWord(day.moodX), photoCount(day.photos.size)).joinToString(", ").sentence()
             }
             if (detail.isNotEmpty()) BasicText(detail, Modifier.padding(top = 2.dp), style = Type.small)
         }
-        if (photo != null) GlyphView(day.date, lit, day.moodX, Modifier.padding(start = 8.dp).size(36.dp), glow = false)
+        if (photo != null) StillGlyph(day.date, lit, day.moodX, Modifier.padding(start = 8.dp).size(36.dp))
     }
     if (day.text.isNotBlank()) BasicText(
-        remember(day.text) { day.text.trim().take(400) }, Modifier.padding(top = 8.dp), style = Type.label.copy(fontWeight = null),
+        remember(day.text) { day.text.take(600).trim().take(200) }, Modifier.padding(top = 8.dp), style = Type.label.copy(fontWeight = null),
         maxLines = 3, overflow = TextOverflow.Ellipsis,
     )
     if (day.isEmpty && day.date <= today && write != null) PillButton("Write", write, Modifier.padding(top = 10.dp))
@@ -483,21 +501,24 @@ private fun BoardView(
     startTouching: LocalDate?, modifier: Modifier,
 ) {
     val store = LocalPhotos.current
-    val still = LocalStill.current
     var size by remember { mutableStateOf(IntSize.Zero) }
-    var touched by remember { mutableStateOf(startTouching) }
+    // Read while drawing and by the preview alone, so that a finger on the move redraws little.
+    val touch = remember { mutableStateOf(startTouching) }
     val shape = BoardShape(year, size.width, size.height)
     val key = BoardKey(shape, photos, today, days)
     var drawn by remember(shape) { mutableStateOf(Board.peek(key)) }
-    LaunchedEffect(key) { if (shape.width > 0 && shape.height > 0) drawn = withContext(Dispatchers.Default) { Board.draw(key, store) } }
+    LaunchedEffect(key) {
+        if (shape.width > 0 && shape.height > 0) drawn = withContext(Dispatchers.Default) {
+            Board.draw(key, store) { part ->
+                ensureActive() // Something else may have been asked for since.
+                drawn = part
+            }
+        }
+    }
     val preview = remember { arrayOfNulls<Rect>(1) }
     val open by rememberUpdatedState(onOpen)
     val now by rememberUpdatedState(today)
-    val mark by animateOffsetAsState(
-        touched?.let { Offset(shape.centerX(it), shape.centerY(it)) } ?: Offset.Zero,
-        if (still || touched == null) snap() else spring(dampingRatio = 0.9f, stiffness = 1400f), label = "mark",
-    )
-
+    val opens by rememberUpdatedState(remember(days) { days.mapTo(HashSet()) { it.date } })
     Box(modifier) {
         Canvas(
             Modifier.fillMaxSize().onSizeChanged { size = it }
@@ -506,42 +527,54 @@ private fun BoardView(
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
-                        touched = shape.dayAt(down.position.x, down.position.y)
+                        touch.value = shape.dayAt(down.position.x, down.position.y)
                         while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
-                                touched?.takeIf { it <= now && !change.isConsumed }?.let { open(it, preview[0], false) }
+                                touch.value?.takeIf { (it <= now || it in opens) && !change.isConsumed }?.let { open(it, preview[0], false) }
                                 break
                             }
                             // Sliding off the board lets go without opening anything.
-                            touched = shape.dayAt(change.position.x, change.position.y)
+                            touch.value = shape.dayAt(change.position.x, change.position.y)
                             change.consume()
                         }
-                        touched = null
+                        touch.value = null
                     }
                 },
         ) {
             drawn?.let { drawImage(it.asImageBitmap()) }
-            if (touched != null) {
-                val cell = Size(shape.column, shape.row + 4.dp.toPx())
-                drawRoundRect(Ink, mark - Offset(cell.width / 2, cell.height / 2), cell, CornerRadius(6.dp.toPx()), Stroke(1.5.dp.toPx()))
-            }
         }
-        // The preview glides to the half the finger is not in.
-        val last = remember { arrayOfNulls<LocalDate>(1) }
-        touched?.let { last[0] = it }
-        AnimatedVisibility(
-            touched != null, Modifier.matchParentSize(), enter = fadeIn(tween(if (still) 0 else 120)), exit = fadeOut(tween(if (still) 0 else 160)),
-        ) {
-            val date = last[0] ?: return@AnimatedVisibility
-            val bias by animateFloatAsState(if (date.dayOfMonth > 15) -1f else 1f, if (still) snap() else spring(dampingRatio = 0.85f, stiffness = 300f), label = "side")
-            Box(Modifier.fillMaxSize()) {
-                Box(
-                    Modifier.align { inner, space, _ -> IntOffset(0, ((space.height - inner.height) * (1 + bias) / 2).roundToInt()) }
-                        .onGloballyPositioned { preview[0] = it.boundsInRoot() }
-                        .fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Panel),
-                ) { DaySummary(days.find { it.date == date } ?: Day(date), today, null, hint = if (date == today) "Lift to write" else null) }
-            }
+        BoardPreview(shape, remember(days) { days.associateBy { it.date } }, today, { touch.value }) { preview[0] = it }
+    }
+}
+
+/** What the finger is on: a mark around the day, and the day itself in the half of the board the finger is not in. */
+@Composable
+private fun BoxScope.BoardPreview(shape: BoardShape, days: Map<LocalDate, Day>, today: LocalDate, touch: () -> LocalDate?, onPlaced: (Rect) -> Unit) {
+    val still = LocalStill.current
+    val touched = touch()
+    val mark = animateOffsetAsState(
+        touched?.let { Offset(shape.centerX(it), shape.centerY(it)) } ?: Offset.Zero,
+        if (still || touched == null) snap() else spring(dampingRatio = 0.9f, stiffness = 1400f), label = "mark",
+    )
+    if (touched != null) Canvas(Modifier.matchParentSize()) {
+        val cell = Size(shape.column, shape.row + 4.dp.toPx())
+        drawRoundRect(Ink, mark.value - Offset(cell.width / 2, cell.height / 2), cell, CornerRadius(6.dp.toPx()), Stroke(1.5.dp.toPx()))
+    }
+    // The preview glides to the half the finger is not in.
+    val last = remember { arrayOfNulls<LocalDate>(1) }
+    touched?.let { last[0] = it }
+    AnimatedVisibility(
+        touched != null, Modifier.matchParentSize(), enter = fadeIn(tween(if (still) 0 else 120)), exit = fadeOut(tween(if (still) 0 else 160)),
+    ) {
+        val date = last[0] ?: return@AnimatedVisibility
+        val bias by animateFloatAsState(if (date.dayOfMonth > 15) -1f else 1f, if (still) snap() else spring(dampingRatio = 0.85f, stiffness = 300f), label = "side")
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier.align { inner, space, _ -> IntOffset(0, ((space.height - inner.height) * (1 + bias) / 2).roundToInt()) }
+                    .onGloballyPositioned { onPlaced(it.boundsInRoot()) }
+                    .fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Panel),
+            ) { DaySummary(days[date] ?: Day(date), today, null, hint = if (date == today) "Lift to write" else null) }
         }
     }
 }
@@ -559,12 +592,17 @@ private fun DayList(days: List<Day>, year: Int, today: LocalDate, room: Dp, onOp
                     .clearAndSetSemantics { contentDescription = day.spoken() },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlyphView(
+                StillGlyph(
                     date, Glyph.lit(Glyph.words(day.text), day.photos.size, day.moodX != null), day.moodX,
-                    Modifier.size(32.dp), glow = false,
+                    Modifier.size(32.dp),
                 )
                 BasicText(day.spoken(), Modifier.padding(start = 16.dp), style = Type.label)
             }
         }
     }
+}
+
+/** Cuts at the top and, unless [below], at the bottom, but lets what is drawn reach the edges of the screen. */
+private fun Modifier.toTheSides(below: Boolean = false) = drawWithContent {
+    clipRect(-Margin.toPx(), 0f, size.width + Margin.toPx(), if (below) Float.MAX_VALUE else size.height) { this@drawWithContent.drawContent() }
 }

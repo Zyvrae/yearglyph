@@ -39,4 +39,17 @@ class LogoTest {
         }
         File("screenshots/logo.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    /** The logo as the README shows it: a rounded square on a clear ground. */
+    @Test fun readme() {
+        val icon = ApplicationProvider.getApplicationContext<Context>().getDrawable(R.mipmap.ic_launcher) as AdaptiveIconDrawable
+        val side = 480
+        val picture = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(picture)
+        canvas.clipPath(Path().apply { addRoundRect(RectF(0f, 0f, side.toFloat(), side.toFloat()), 120f, 120f, Path.Direction.CW) })
+        canvas.drawColor(Color.BLACK)
+        icon.foreground.setBounds(-side / 4, -side / 4, side + side / 4, side + side / 4)
+        icon.foreground.draw(canvas)
+        File("screenshots/readme-logo.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
 }

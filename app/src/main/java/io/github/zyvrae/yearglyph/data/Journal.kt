@@ -1,13 +1,16 @@
 package io.github.zyvrae.yearglyph.data
 
 import android.net.Uri
+import android.util.Log
 import java.time.LocalDate
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -28,11 +31,18 @@ class Journal(
 
     private suspend fun <T> locked(work: suspend () -> T): T = withContext(context) { lock.withLock { work() } }
 
-    val days: Flow<List<Day>> = combine(dao.watchEntries(), dao.watchPhotos(), ::join).distinctUntilChanged()
+    val days: Flow<List<Day>> = combine(dao.watchEntries(), dao.watchPhotos(), ::join).distinctUntilChanged().patient()
 
     /** One day alone, so that saving it does not read the whole year again. */
     fun watch(date: LocalDate): Flow<Day> = date.toString().let { key ->
-        combine(dao.watchEntry(key), dao.watchPhotosOf(key)) { entry, photos -> entry?.toDay(photos) ?: Day(date) }.distinctUntilChanged()
+        combine(dao.watchEntry(key), dao.watchPhotosOf(key)) { entry, photos -> entry?.toDay(photos) ?: Day(date) }.distinctUntilChanged().patient()
+    }
+
+    /** A disk that cannot be read for a moment must not close the app. */
+    private fun <T> Flow<T>.patient() = retryWhen { e, _ ->
+        Log.e("yearglyph", "Could not read", e)
+        delay(2_000)
+        true
     }
 
     suspend fun day(date: LocalDate): Day = locked { read(date) }
@@ -55,9 +65,11 @@ class Journal(
                 continue
             }
             var added = false
-            edit(date) { day ->
-                added = day.photos.size < MAX_PHOTOS
-                if (added) day.copy(photos = day.photos + id) else day
+            orDelete(id) {
+                edit(date) { day ->
+                    added = day.photos.size < MAX_PHOTOS
+                    if (added) day.copy(photos = day.photos + id) else day
+                }
             }
             if (!added) {
                 photos.delete(id)
@@ -72,12 +84,22 @@ class Journal(
     suspend fun replacePhoto(date: LocalDate, old: String, source: Uri): Boolean {
         val id = photos.import(source) ?: return false
         var replaced = false
-        edit(date) { day ->
-            replaced = old in day.photos
-            day.copy(photos = day.photos.map { if (it == old) id else it })
+        orDelete(id) {
+            edit(date) { day ->
+                replaced = old in day.photos
+                day.copy(photos = day.photos.map { if (it == old) id else it })
+            }
         }
         photos.delete(if (replaced) old else id)
         return replaced
+    }
+
+    /** If [work] fails, no day knows the new picture [id], so its file must go. */
+    private suspend fun orDelete(id: String, work: suspend () -> Unit) = try {
+        work()
+    } catch (e: Exception) {
+        photos.delete(id)
+        throw e
     }
 
     suspend fun removePhoto(date: LocalDate, id: String) {

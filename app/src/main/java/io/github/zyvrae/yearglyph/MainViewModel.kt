@@ -15,6 +15,7 @@ import io.github.zyvrae.yearglyph.data.Backup
 import io.github.zyvrae.yearglyph.data.Day
 import io.github.zyvrae.yearglyph.data.DayEditor
 import io.github.zyvrae.yearglyph.data.MAX_PHOTOS
+import io.github.zyvrae.yearglyph.data.Refused
 import io.github.zyvrae.yearglyph.data.lateNightYesterday
 import io.github.zyvrae.yearglyph.ui.BackupState
 import io.github.zyvrae.yearglyph.ui.Copying
@@ -116,7 +117,7 @@ class MainViewModel(
 
     private fun date(key: String): LocalDate? = saved.get<String>(key)?.let(LocalDate::parse)
 
-    private fun newEditor(date: LocalDate) = DayEditor(date, journal, scope)
+    private fun newEditor(date: LocalDate) = getApplication<App>().editors.of(date)
 
     fun checkDate() {
         // Never pull the page away from somebody who is writing, or from under something that is open on it.
@@ -168,7 +169,8 @@ class MainViewModel(
     }
 
     fun openFromYear(date: LocalDate) {
-        if (date > today || opened?.date == date) return
+        // A day after today opens only if it has been written: the clock may have been set back since.
+        if (date > today && days.value.none { it.date == date } || opened?.date == date) return
         goTo(Tab.Year)
         val old = opened
         val new = if (date == editor.date) editor else newEditor(date)
@@ -282,21 +284,38 @@ class MainViewModel(
                     copying = Copying(date, minOf(MAX_PHOTOS, journal.day(date).photos.size + uris.size))
                     journal.addPhotos(date, uris) { copying = copying?.let { it.copy(places = it.places - 1) } }
                 }
+            } catch (e: Exception) {
+                Log.e("yearglyph", "Could not add photos", e)
+                uris.size
             } finally {
                 copying = null
                 busy = false
             }
-            if (failed > 0) notice = Notice(date, if (failed == 1) "One photo could not be added." else "$failed photos could not be added.")
+            if (failed > 0) notice = Notice(date, (if (failed == 1) "One photo could not be added." else "$failed photos could not be added.") + why())
         }
     }
 
     fun removePhoto(date: LocalDate, id: String) {
         copying = copying?.let { if (it.date == date) it.copy(places = it.places - 1) else it }
-        scope.launch { journal.removePhoto(date, id) }
+        trying(date, "The photo could not be removed.") { journal.removePhoto(date, id) }
     }
 
     fun setMood(date: LocalDate, mood: Pair<Double, Double>?) {
-        scope.launch { journal.saveMood(date, mood) }
+        trying(date, "The mood could not be saved.") { journal.saveMood(date, mood) }
+    }
+
+    private fun why() = if (journal.photos.isFull) " The phone is full." else ""
+
+    private fun trying(date: LocalDate, otherwise: String, work: suspend () -> Unit) {
+        notice = null
+        scope.launch {
+            try {
+                work()
+            } catch (e: Exception) {
+                Log.e("yearglyph", otherwise, e)
+                notice = Notice(date, otherwise + why())
+            }
+        }
     }
 
     // Backup
@@ -319,7 +338,7 @@ class MainViewModel(
             } catch (e: Exception) {
                 // Half a backup must not be mistaken for a whole one.
                 try { DocumentsContract.deleteDocument(resolver, to) } catch (_: Exception) { }
-                throw IOException("The export did not finish, so it was thrown away. Check the free space or choose another place, then try again.", e)
+                throw Refused("The export did not finish, so it was thrown away. Check the free space or choose another place, then try again.", e)
             }
             "Exported and checked: ${count(done.days, "day")} and ${count(done.photos, "photo")}." + missing(done.missingPhotos)
         }
@@ -329,7 +348,11 @@ class MainViewModel(
         if (from == null) return
         working("Reading the backup") {
             flushAll()
-            val input = getApplication<Application>().contentResolver.openInputStream(from) ?: throw IOException("This file could not be opened.")
+            val input = try {
+                getApplication<Application>().contentResolver.openInputStream(from) ?: throw IOException("No data")
+            } catch (e: Exception) { // Also a SecurityException, or a cloud file without a connection.
+                throw Refused("This file could not be opened.", e)
+            }
             val read = backup.read(input)
             if (read.existing.isEmpty()) return@working finish(read, false)
             incoming = read
@@ -351,22 +374,21 @@ class MainViewModel(
     }
 
     private suspend fun finish(read: Backup.Incoming, replace: Boolean): String {
-        flushAll()
-        val written = backup.apply(read, replace)
-        // The day on screen may have been replaced: show the imported text, not the old one.
-        val fresh = newEditor(editor.date).apply { load() }
-        withContext(Dispatchers.Main) {
-            if (editor.date == fresh.date) {
-                if (opened === editor) opened = fresh
-                editor = fresh
-            }
+        // The days on screen may be replaced: nobody types until their new words are here.
+        val onScreen = withContext(Dispatchers.Main) { setOfNotNull(editor, opened).onEach { it.hold() } }
+        val written = try {
+            flushAll()
+            backup.apply(read, replace)
+        } finally {
+            onScreen.forEach { it.load() }
         }
         return "Imported ${count(written, "day")}." + missing(read.missingPhotos)
     }
 
     private suspend fun flushAll() {
-        editor.flush()
-        opened?.flush()
+        for (each in setOfNotNull(editor, opened)) {
+            if (!each.flush()) throw Refused("Your last words could not be saved, so this was stopped." + why())
+        }
     }
 
     private fun working(what: String, job: suspend () -> String?) {
@@ -374,9 +396,9 @@ class MainViewModel(
         scope.launch(Dispatchers.IO) {
             try {
                 job()?.let { backupState = BackupState.Done(it) }
-            } catch (e: Exception) {
+            } catch (e: Throwable) { // Running out of memory is an error, not an exception.
                 Log.e("yearglyph", what, e)
-                backupState = BackupState.Done((e as? IOException)?.message ?: "Something went wrong. Nothing was changed.")
+                backupState = BackupState.Done((e as? Refused)?.message ?: "Something went wrong. Nothing was changed.")
             }
         }
     }

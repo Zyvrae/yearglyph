@@ -24,6 +24,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
@@ -72,6 +74,7 @@ import io.github.zyvrae.yearglyph.ui.DayUi
 import io.github.zyvrae.yearglyph.ui.LocalPhotos
 import io.github.zyvrae.yearglyph.ui.LocalStill
 import io.github.zyvrae.yearglyph.ui.MoodPad
+import io.github.zyvrae.yearglyph.ui.NoJump
 import io.github.zyvrae.yearglyph.ui.Panel
 import io.github.zyvrae.yearglyph.ui.PhotoViewer
 import io.github.zyvrae.yearglyph.ui.SettingsScreen
@@ -121,12 +124,14 @@ private fun Root(vm: MainViewModel) {
     val scope = rememberCoroutineScope()
     val padOpen = vm.moodFor != null
     val pager = rememberPagerState(vm.tab.ordinal) { Tab.entries.size }
-    val move = spring<Float>(dampingRatio = 0.86f, stiffness = 320f)
+    // Over once it is within a pixel: while the pages move they take every tap for themselves.
+    val move = spring(dampingRatio = 0.86f, stiffness = 320f, visibilityThreshold = 1f)
 
     // A tap on the bar or the back button moves the pages; a finger that moved them tells the model where they stopped.
     LaunchedEffect(vm.tab) {
         if (pager.currentPage != vm.tab.ordinal) {
-            if (still) pager.scrollToPage(vm.tab.ordinal) else pager.animateScrollToPage(vm.tab.ordinal, animationSpec = move)
+            if (!still) pager.animateScrollToPage(vm.tab.ordinal, animationSpec = move)
+            pager.scrollToPage(vm.tab.ordinal) // The last pixel.
         }
     }
     LaunchedEffect(pager) {
@@ -161,22 +166,28 @@ private fun Root(vm: MainViewModel) {
             HorizontalPager(
                 pager, behind.fillMaxSize(),
                 beyondViewportPageCount = if (settledIn) 1 else 0,
+                bringIntoViewSpec = NoJump,
                 userScrollEnabled = vm.writingOn == null && vm.opened == null && !padOpen,
                 flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = move),
             ) { page ->
-                when (Tab.entries[page]) {
-                    // A day is never on two pages at once.
-                    Tab.Today -> if (vm.opened !== vm.editor) DayPage(vm, vm.editor, null, {}, room)
-                    Tab.Year -> YearPage(vm, room) { date, rect, write ->
-                        if (vm.opened == null) scope.launch {
-                            from = rect
-                            grow.snapTo(if (rect == null || still) 1f else 0f)
-                            vm.openFromYear(date)
-                            if (write) vm.write(date)
-                            if (grow.value < 1f) grow.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+                // A page that is out of sight never takes the focus: with a keyboard, the pager would follow it there.
+                Box(
+                    Modifier.focusProperties { onEnter = { if (page != pager.targetPage || vm.opened != null) cancelFocusChange() } }.focusGroup(),
+                ) {
+                    when (Tab.entries[page]) {
+                        // A day is never on two pages at once.
+                        Tab.Today -> if (vm.opened !== vm.editor) DayPage(vm, vm.editor, null, {}, room)
+                        Tab.Year -> YearPage(vm, room) { date, rect, write ->
+                            if (vm.opened == null) scope.launch {
+                                from = rect
+                                grow.snapTo(if (rect == null || still) 1f else 0f)
+                                vm.openFromYear(date)
+                                if (write) vm.write(date)
+                                if (grow.value < 1f) grow.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+                            }
                         }
+                        Tab.Settings -> SettingsPage(vm, room)
                     }
-                    Tab.Settings -> SettingsPage(vm, room)
                 }
             }
             vm.opened?.let { editor ->
@@ -309,7 +320,7 @@ private fun DayPage(vm: MainViewModel, editor: DayEditor, back: String?, onBack:
             ),
             editor,
             saved = {
-                if (editor.failed) "Not saved yet. Trying again."
+                if (editor.problem != null) editor.problem
                 else stored.value?.takeIf { !it.isEmpty }?.let { savedLine(it.editedAt, vm.today) }
             },
             actions, writing, room = room, paused = vm.moodFor != null,

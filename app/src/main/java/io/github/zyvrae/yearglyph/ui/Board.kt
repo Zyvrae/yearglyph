@@ -130,9 +130,10 @@ object Board {
 
     @Synchronized fun clear() = kept.clear()
 
-    fun draw(key: BoardKey, store: PhotoStore): Bitmap {
+    /** The first look at a year of photos takes a while: [onPart] gets what is there so far, several times a second. */
+    fun draw(key: BoardKey, store: PhotoStore, onPart: (Bitmap) -> Unit = {}): Bitmap {
         peek(key)?.let { return it }
-        val bitmap = render(key, store)
+        val bitmap = render(key, store, onPart)
         synchronized(this) {
             kept.addLast(key to bitmap)
             while (kept.size > 2) kept.removeFirst()
@@ -140,7 +141,7 @@ object Board {
         return bitmap
     }
 
-    private fun render(key: BoardKey, store: PhotoStore): Bitmap {
+    private fun render(key: BoardKey, store: PhotoStore, onPart: (Bitmap) -> Unit): Bitmap {
         val shape = key.shape
         val bitmap = Bitmap.createBitmap(shape.width, shape.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -160,7 +161,12 @@ object Board {
             canvas.drawCircle(cx, cy, reach, paint)
             paint.shader = null
         }
+        var shown = System.nanoTime()
         for (date in shape.days()) {
+            if (key.photos && System.nanoTime() - shown > 250_000_000) {
+                onPart(bitmap.copy(Bitmap.Config.ARGB_8888, false))
+                shown = System.nanoTime()
+            }
             val cx = shape.centerX(date)
             val cy = shape.centerY(date)
             val day = written[date]

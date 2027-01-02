@@ -10,8 +10,9 @@ import kotlinx.coroutines.flow.update
 class FakeDao : JournalDao {
     val entries = MutableStateFlow(emptyList<EntryRow>())
     val pictures = MutableStateFlow(emptyList<PhotoRow>())
-    var failing = false
+    @Volatile var failing = false
     var writes = 0
+    @Volatile var refused = 0
 
     override suspend fun entry(date: String) = entries.value.find { it.date == date }
     override suspend fun photos(date: String) = pictures.value.filter { it.date == date }.sortedBy { it.position }
@@ -22,7 +23,7 @@ class FakeDao : JournalDao {
     override fun watchEntry(date: String) = entries.map { all -> all.find { it.date == date } }
     override fun watchPhotosOf(date: String) = pictures.map { all -> all.filter { it.date == date }.sortedBy { it.position } }
     override suspend fun put(entry: EntryRow) {
-        if (failing) error("disk full")
+        if (failing) { refused++; error("disk full") }
         writes++
         entries.update { all -> (all.filter { it.date != entry.date } + entry).sortedBy { it.date } }
     }

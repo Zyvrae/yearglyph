@@ -7,6 +7,7 @@ import android.view.View
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -185,4 +187,13 @@ fun Modifier.sinkAtTop(insets: WindowInsets, scroll: () -> Int, strength: () -> 
         val alpha = (scroll() / 24.dp.toPx()).coerceIn(0f, 1f) * strength()
         if (alpha > 0f) drawRect(brush, size = Size(size.width, height), alpha = alpha)
     }
+}
+
+/** A phone on its side: little height, so things stand beside each other instead of below. Not with very large text. */
+@Composable
+fun lyingDown(): Boolean = LocalConfiguration.current.run { screenWidthDp >= 600 && screenHeightDp < 480 && fontScale <= 1.3f }
+
+/** Nothing scrolls by itself to show the cursor: the writing page follows it, and the pages never move for it. */
+val NoJump = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = 0f
 }
