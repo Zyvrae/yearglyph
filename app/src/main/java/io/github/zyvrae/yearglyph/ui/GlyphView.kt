@@ -73,3 +73,17 @@ fun GlyphView(date: LocalDate, lit: Int, moodX: Double?, modifier: Modifier = Mo
         }
     }
 }
+
+/** A glyph that only changes as a whole, for cards and lists: nothing in it is animated or remembered per dot. */
+@Composable
+fun StillGlyph(date: LocalDate, lit: Int, moodX: Double?, modifier: Modifier = Modifier) {
+    val order = remember(date) { Glyph.order(date) }
+    Canvas(modifier) {
+        val pitch = size.minDimension / Glyph.SIDE
+        val color = Color(Glyph.color(moodX))
+        Glyph.forEachDot(order) { row, column, rank ->
+            val on = rank < lit
+            drawCircle(if (on) color else Unlit, pitch * if (on) 0.4f else 0.09f, Offset((column + 0.5f) * pitch, (row + 0.5f) * pitch))
+        }
+    }
+}

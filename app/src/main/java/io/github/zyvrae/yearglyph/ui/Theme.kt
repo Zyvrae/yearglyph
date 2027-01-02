@@ -20,17 +20,20 @@ val Ink = Color(0xFFF4F4F2)
 val Quiet = Color(0xFF9A9CA3)
 val Panel = Color(0xFF17181B)
 
+/** The sliding pill on a panel. */
+val Raised = Color(0xFF2B2D33)
+
 val Onest = FontFamily(
     Font(R.font.onest_regular, FontWeight.Normal),
     Font(R.font.onest_medium, FontWeight.Medium),
     Font(R.font.onest_semibold, FontWeight.SemiBold),
 )
 
-/** For the big date, the year and the mood question only. Capitals, 36 sp or more. */
+/** For the big date, the month, the year and the mood question only. Capitals, 36 sp or more. */
 val Doto = FontFamily(Font(R.font.doto_black, FontWeight.Black))
 
 object Type {
-    val body = TextStyle(fontFamily = Onest, fontSize = 18.sp, lineHeight = 28.sp, color = Ink)
+    val body = TextStyle(fontFamily = Onest, fontSize = 19.sp, lineHeight = 30.sp, color = Ink)
     val label = TextStyle(fontFamily = Onest, fontSize = 15.sp, lineHeight = 20.sp, color = Ink, fontWeight = FontWeight.Medium)
     val quiet = TextStyle(fontFamily = Onest, fontSize = 15.sp, lineHeight = 20.sp, color = Quiet)
     val small = TextStyle(fontFamily = Onest, fontSize = 13.sp, lineHeight = 18.sp, color = Quiet)
