@@ -7,11 +7,9 @@ import android.view.View
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
@@ -28,42 +26,78 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import io.github.zyvrae.yearglyph.data.PhotoStore
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 enum class Tab(val label: String) { Today("Today"), Year("Year"), Settings("Settings") }
 
-/** The floating bottom bar. */
+/** The floating bottom bar. [position] is where the pages are: 0.5 is halfway from Today to Year. */
 @Composable
-fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
+fun BottomBar(selected: Tab, position: () -> Float, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) =
+    Slide(Tab.entries.map { it.label }, selected.ordinal, position, { onSelect(Tab.entries[it]) }, modifier, tall = true)
+
+/** Choices side by side with one pill that slides between them. [position] is read while drawing only. */
+@Composable
+fun Slide(
+    options: List<String>, selected: Int, position: () -> Float, onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier, tall: Boolean = false,
+) {
+    val left = remember(options.size) { FloatArray(options.size) }
+    val right = remember(options.size) { FloatArray(options.size) }
+    val edge = if (tall) 5.dp else 4.dp
+    val shift = with(LocalDensity.current) { edge.toPx() }
     Row(
-        modifier.clip(CircleShape).background(Panel).padding(horizontal = 8.dp, vertical = 4.dp).selectableGroup(),
+        modifier.clip(CircleShape).background(Panel).drawBehind {
+            val at = position().coerceIn(0f, options.lastIndex.toFloat())
+            val from = at.toInt().coerceAtMost(options.lastIndex)
+            val to = (from + 1).coerceAtMost(options.lastIndex)
+            val start = lerp(left[from], left[to], at - from)
+            val end = lerp(right[from], right[to], at - from)
+            val inset = edge.toPx()
+            val height = size.height - 2 * inset
+            drawRoundRect(Raised, Offset(start, inset), Size(end - start, height), CornerRadius(height / 2))
+        }.padding(horizontal = edge).selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Tab.entries.forEach { tab ->
-            val on = tab == selected
-            Column(
-                Modifier.clip(CircleShape)
-                    .selectable(on, role = Role.Tab) { onSelect(tab) }
-                    .defaultMinSize(minWidth = 76.dp, minHeight = 52.dp)
-                    .padding(horizontal = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+        options.forEachIndexed { i, label ->
+            Box(
+                Modifier.onPlaced {
+                    left[i] = it.positionInParent().x + shift
+                    right[i] = left[i] + it.size.width
+                }
+                    .clip(CircleShape)
+                    .selectable(i == selected, remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(i) }
+                    .defaultMinSize(minWidth = if (tall) 88.dp else 56.dp, minHeight = if (tall) 60.dp else 48.dp)
+                    .padding(horizontal = if (tall) 16.dp else 14.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                BasicText(tab.label, style = Type.label.copy(color = if (on) Ink else Quiet), maxLines = 1)
-                Spacer(Modifier.height(4.dp))
-                Box(Modifier.size(5.dp).clip(CircleShape).background(if (on) Ink else Color.Transparent))
+                BasicText(
+                    label, style = Type.label, maxLines = 1,
+                    color = { lerp(Ink, Quiet, abs(position() - i).coerceIn(0f, 1f)) },
+                )
             }
         }
     }
@@ -142,19 +176,13 @@ fun Modifier.safeDrawingTop() = windowInsetsPadding(WindowInsets.safeDrawing.onl
 @Composable
 fun Modifier.safeDrawingBottom() = windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
 
-/** Two choices side by side, such as Glyphs and Photos. */
-@Composable
-fun Choice(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.selectableGroup()) {
-        options.forEachIndexed { i, label ->
-            val on = i == selected
-            Box(
-                Modifier.clip(CircleShape).selectable(on, role = Role.Tab) { onSelect(i) }
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).padding(vertical = 6.dp)
-                    .clip(CircleShape).background(if (on) Panel else Color.Transparent)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) { BasicText(label, style = Type.label.copy(color = if (on) Ink else Quiet), maxLines = 1) }
-        }
+/** Text sinks into black below the clock once the page has been scrolled. */
+fun Modifier.sinkAtTop(insets: WindowInsets, scroll: () -> Int, strength: () -> Float = { 1f }) = drawWithCache {
+    val height = insets.getTop(this) + 14.dp.toPx()
+    val brush = Brush.verticalGradient(0.55f to Black.copy(alpha = 0.9f), 1f to Color.Transparent, endY = height)
+    onDrawWithContent {
+        drawContent()
+        val alpha = (scroll() / 24.dp.toPx()).coerceIn(0f, 1f) * strength()
+        if (alpha > 0f) drawRect(brush, size = Size(size.width, height), alpha = alpha)
     }
 }

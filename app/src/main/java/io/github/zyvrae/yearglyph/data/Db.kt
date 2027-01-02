@@ -55,6 +55,12 @@ interface JournalDao {
     @Query("SELECT * FROM photo ORDER BY date, position")
     fun watchPhotos(): Flow<List<PhotoRow>>
 
+    @Query("SELECT * FROM entry WHERE date = :date")
+    fun watchEntry(date: String): Flow<EntryRow?>
+
+    @Query("SELECT * FROM photo WHERE date = :date ORDER BY position")
+    fun watchPhotosOf(date: String): Flow<List<PhotoRow>>
+
     @Upsert
     suspend fun put(entry: EntryRow)
 

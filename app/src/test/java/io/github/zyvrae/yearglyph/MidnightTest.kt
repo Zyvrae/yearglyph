@@ -48,13 +48,13 @@ class MidnightTest {
         settle()
         at(first, 23, 58)
         assertEquals(first, vm.editor.date)
-        vm.writing = true
+        vm.write(first)
         vm.editor.onChange(TextFieldValue("Before"))
         at(second, 0, 1)
         assertEquals(first, vm.editor.date)
         vm.editor.onChange(TextFieldValue("Before and after"))
 
-        vm.writing = false
+        vm.doneWriting()
         at(second, 0, 2)
         assertEquals(second, vm.editor.date)
         assertEquals("", vm.editor.field.text)
@@ -79,7 +79,8 @@ class MidnightTest {
         vm.openFromYear(second)
         assertEquals(first, vm.editor.date)
         vm.openFromYear(first.minusDays(1))
-        assertTrue(vm.dayFromYear)
+        assertEquals(first.minusDays(1), vm.opened?.date)
+        assertEquals(first, vm.editor.date)
         assertEquals(Tab.Year, vm.tab)
     }
 
@@ -105,7 +106,7 @@ class MidnightTest {
     @Test fun moodOpenedBeforeMidnightLandsOnItsOwnDay() {
         settle()
         at(first, 23, 59)
-        vm.openMood()
+        vm.openMood(first)
         at(second, 0, 1)
         assertEquals(first, vm.editor.date)
         vm.setMood(first, 0.9 to 0.4)
@@ -121,7 +122,7 @@ class MidnightTest {
         at(first, 23, 59)
         runBlocking { vm.journal.addPhotos(first, listOf(photo(1), photo(2))) }
         val (gone, kept) = day(first).photos
-        vm.view(gone)
+        vm.view(first, gone)
         at(second, 0, 1)
         assertEquals(first, vm.editor.date)
         vm.removePhoto(first, gone)
@@ -136,7 +137,7 @@ class MidnightTest {
         at(first, 23, 59)
         runBlocking { vm.journal.addPhotos(first, listOf(photo(1), photo(2))) }
         val (old, other) = day(first).photos
-        vm.view(old)
+        vm.view(first, old)
         at(second, 0, 1)
         vm.aboutToPick(first, old)
         vm.closePhoto()
@@ -157,7 +158,7 @@ class MidnightTest {
         at(second, 1, 0)
         vm.openYesterday()
         settle()
-        vm.openMood()
+        vm.openMood(first)
         at(second, 3, 1)
         assertEquals(first, vm.editor.date)
         vm.closeMood()

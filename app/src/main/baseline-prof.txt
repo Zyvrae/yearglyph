@@ -1,0 +1,10 @@
+# Compiled when the app is installed, so that the first taps are as quick as later ones.
+# Compose brings its own rules. These cover the app and the libraries that bring none.
+HSPLio/github/zyvrae/yearglyph/**->**(**)**
+Lio/github/zyvrae/yearglyph/**;
+HSPLkotlinx/coroutines/**->**(**)**
+Lkotlinx/coroutines/**;
+HSPLandroidx/room3/**->**(**)**
+Landroidx/room3/**;
+HSPLandroidx/sqlite/**->**(**)**
+Landroidx/sqlite/**;

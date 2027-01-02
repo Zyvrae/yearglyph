@@ -1,6 +1,9 @@
 package io.github.zyvrae.yearglyph.data
 
 import android.net.Uri
+import java.time.LocalDate
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -8,9 +11,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The only way to change a day. Every change is a read, edit and write under one lock.
@@ -30,8 +30,10 @@ class Journal(
 
     val days: Flow<List<Day>> = combine(dao.watchEntries(), dao.watchPhotos(), ::join).distinctUntilChanged()
 
-    fun watch(date: LocalDate): Flow<Day> =
-        days.map { all -> all.find { it.date == date } ?: Day(date) }.distinctUntilChanged()
+    /** One day alone, so that saving it does not read the whole year again. */
+    fun watch(date: LocalDate): Flow<Day> = date.toString().let { key ->
+        combine(dao.watchEntry(key), dao.watchPhotosOf(key)) { entry, photos -> entry?.toDay(photos) ?: Day(date) }.distinctUntilChanged()
+    }
 
     suspend fun day(date: LocalDate): Day = locked { read(date) }
 

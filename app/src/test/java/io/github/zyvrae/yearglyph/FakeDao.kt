@@ -4,6 +4,7 @@ import io.github.zyvrae.yearglyph.data.EntryRow
 import io.github.zyvrae.yearglyph.data.JournalDao
 import io.github.zyvrae.yearglyph.data.PhotoRow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 class FakeDao : JournalDao {
@@ -18,6 +19,8 @@ class FakeDao : JournalDao {
     override suspend fun allPhotos() = pictures.value
     override fun watchEntries() = entries
     override fun watchPhotos() = pictures
+    override fun watchEntry(date: String) = entries.map { all -> all.find { it.date == date } }
+    override fun watchPhotosOf(date: String) = pictures.map { all -> all.filter { it.date == date }.sortedBy { it.position } }
     override suspend fun put(entry: EntryRow) {
         if (failing) error("disk full")
         writes++
