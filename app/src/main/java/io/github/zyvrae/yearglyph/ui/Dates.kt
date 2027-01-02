@@ -8,11 +8,14 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val big = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+private val shortMonth = DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)
 private val weekday = DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH)
 private val plain = DateTimeFormatter.ofPattern("d MMMM", Locale.ENGLISH)
 private val time = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 
 fun LocalDate.big(): String = format(big).uppercase(Locale.ENGLISH)
+/** "JAN", for the big dotted letters. */
+fun LocalDate.month(): String = format(shortMonth).uppercase(Locale.ENGLISH)
 fun LocalDate.plain(): String = format(plain)
 fun LocalDate.dayLine() = "${format(weekday)}, day $dayOfYear of ${lengthOfYear()}"
 fun LocalDate.withWeekday() = "${format(weekday)} ${plain()}"
