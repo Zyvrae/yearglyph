@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <!-- Stops at 25 MB, so the photos stay out. -->
+    <cloud-backup>
+        <include domain="database" path="yearglyph.db" />
+    </cloud-backup>
+    <!-- Moving straight to a new phone has no such limit. -->
+    <device-transfer>
+        <include domain="database" path="yearglyph.db" />
+        <include domain="file" path="photos" />
+    </device-transfer>
+</data-extraction-rules>
