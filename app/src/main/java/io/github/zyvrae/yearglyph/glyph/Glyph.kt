@@ -60,10 +60,10 @@ object Glyph {
         }
     }
 
-    /** Rough, middle, good, mixed in plain sRGB so every phone gets the same numbers. */
+    /** Bad, okay, good, mixed in plain sRGB so every phone gets the same numbers. */
     fun color(moodX: Double?): Int {
         val x = (moodX ?: 0.5).coerceIn(0.0, 1.0)
-        return if (x < 0.5) mix(ROUGH, MIDDLE, x * 2) else mix(MIDDLE, GOOD, x * 2 - 1)
+        return if (x < 0.5) mix(BAD, OKAY, x * 2) else mix(OKAY, GOOD, x * 2 - 1)
     }
 
     private fun mix(a: Int, b: Int, t: Double): Int {
@@ -75,7 +75,7 @@ object Glyph {
         return (0xFF shl 24) or channel(16) or channel(8) or channel(0)
     }
 
-    const val ROUGH = 0xFFFF3B30.toInt()
-    const val MIDDLE = 0xFFF4F4F2.toInt()
+    const val BAD = 0xFFFF3B30.toInt()
+    const val OKAY = 0xFFF4F4F2.toInt()
     const val GOOD = 0xFF7AA8FF.toInt()
 }

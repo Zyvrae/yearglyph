@@ -2,6 +2,8 @@ package io.github.zyvrae.yearglyph.ui
 
 import android.graphics.Bitmap
 import android.util.LruCache
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,16 +11,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -99,6 +101,9 @@ fun BackArrow(modifier: Modifier = Modifier, color: Color = Ink) = Canvas(modifi
     drawLine(color, tip, Offset(size.width * 0.7f, size.height * 0.1f), w, StrokeCap.Round)
     drawLine(color, tip, Offset(size.width * 0.7f, size.height * 0.9f), w, StrokeCap.Round)
 }
+
+/** The lightest touch the phone can give, and only if its owner has touch feedback on. */
+fun View.tick() { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
 
 val LocalPhotos = staticCompositionLocalOf<PhotoStore> { error("No photo store") }
 
