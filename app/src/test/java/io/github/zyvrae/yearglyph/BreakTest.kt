@@ -22,6 +22,8 @@ import java.time.LocalDateTime
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -121,6 +123,40 @@ class BreakTest {
         waitFor("a message") { vm.notice != null && !vm.busy }
         assertEquals(emptyList<Throwable>(), uncaught)
         assertEquals(0, File(app.filesDir, "photos").list().orEmpty().size)
+    }
+
+    @Test fun theSamePhotoTwiceIsTwoPhotosAndRemovingOneKeepsTheOther() = runBlocking {
+        val same = picture()
+        assertEquals(0, app.journal.addPhotos(day, listOf(same, same)))
+        val (a, b) = app.journal.day(day).photos
+        app.journal.removePhoto(day, a)
+        assertEquals(listOf(b), app.journal.day(day).photos)
+        assertTrue(app.journal.photos.photo(b).exists())
+    }
+
+    @Test fun removingWhileOthersAreAddedMixesNothingUp() = runBlocking {
+        app.journal.addPhotos(day, listOf(picture()))
+        val old = app.journal.day(day).photos.single()
+        val adding = launch(Dispatchers.IO) { app.journal.addPhotos(day, List(2) { picture() }) }
+        val removing = launch(Dispatchers.IO) { app.journal.removePhoto(day, old) }
+        joinAll(adding, removing)
+        val left = app.journal.day(day).photos
+        assertEquals(2, left.size)
+        assertTrue(old !in left)
+        assertEquals(left.map { "$it.jpg" }.toSet(), File(app.filesDir, "photos").list().orEmpty().toSet())
+    }
+
+    /** A picture that is only in the cloud: the provider breaks off in the middle. */
+    @Test fun aCloudPhotoWithoutInternetIsReportedAndTheOthersStay() {
+        vm
+        val cloud = Uri.parse("content://cloud/1")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(cloud) { throw java.io.IOException("No connection") }
+        vm.aboutToPick(day, null)
+        vm.picked(listOf(cloud, picture()))
+        waitFor("a message") { vm.notice != null && !vm.busy }
+        assertEquals(1, runBlocking { app.journal.day(day) }.photos.size)
+        assertEquals(1, File(app.filesDir, "photos").list().orEmpty().size)
+        assertEquals(emptyList<Throwable>(), uncaught)
     }
 
     @Test fun aFullPhoneIsNamedAsTheReason() {
